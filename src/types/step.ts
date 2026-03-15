@@ -1,0 +1,57 @@
+export interface BoundingRect {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+  right: number;
+  bottom: number;
+}
+
+export interface ParentContext {
+  tagName: string;
+  role: string | null;
+  ariaLabel: string | null;
+  textSnippet: string | null;
+}
+
+export interface StepElementMetadata {
+  tagName: string;
+  id: string | null;
+  classList: string[];
+  ariaLabel: string | null;
+  innerText: string | null;
+  placeholder: string | null;
+  dataTestId: string | null;
+  boundingRect: BoundingRect;
+  parentContext: ParentContext | null;
+}
+
+export interface CapturedStep {
+  id: string;
+  index: number;
+  url: string;
+  pageTitle: string;
+  timestamp: number;
+  selector: string;
+  elementMetadata: StepElementMetadata;
+  screenshotDataUrl: string | null;
+  croppedScreenshotDataUrl: string | null;
+  caption: string | null;
+  userEditedCaption: string | null;
+  annotationApplied: boolean;
+}
+
+export type ProjectStatus =
+  | 'capturing'
+  | 'processing'
+  | 'editing'
+  | 'exported';
+
+export interface SnapdocProject {
+  id: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+  steps: CapturedStep[];
+  status: ProjectStatus;
+}

@@ -1,0 +1,113 @@
+import type { CapturedStep } from './step';
+
+export interface ClickCapturedMessage {
+  type: 'CLICK_CAPTURED';
+  payload: {
+    tabId: number;
+    frameId?: number;
+    step: CapturedStep;
+  };
+}
+
+export interface NavigationDetectedMessage {
+  type: 'NAVIGATION_DETECTED';
+  payload: {
+    url: string;
+    title: string;
+    timestamp: number;
+  };
+}
+
+export interface StartCaptureMessage {
+  type: 'START_CAPTURE';
+}
+
+export interface StopCaptureMessage {
+  type: 'STOP_CAPTURE';
+}
+
+export interface CaptureStatusMessage {
+  type: 'CAPTURE_STATUS';
+  payload: {
+    status: 'idle' | 'capturing' | 'processing' | 'editing' | 'error';
+    stepCount: number;
+    errorMessage?: string;
+  };
+}
+
+export interface ScreenshotReadyMessage {
+  type: 'SCREENSHOT_READY';
+  payload: {
+    stepId: string;
+    screenshotDataUrl: string;
+    croppedScreenshotDataUrl: string | null;
+  };
+}
+
+export interface InjectAnnotationMessage {
+  type: 'INJECT_ANNOTATION';
+  payload: {
+    stepId: string;
+    selector: string;
+  };
+}
+
+export interface RemoveAnnotationMessage {
+  type: 'REMOVE_ANNOTATION';
+  payload: {
+    stepId: string;
+  };
+}
+
+export interface AnnotationAppliedMessage {
+  type: 'ANNOTATION_APPLIED';
+  payload: {
+    stepId: string;
+  };
+}
+
+export interface AnnotationRemovedMessage {
+  type: 'ANNOTATION_REMOVED';
+  payload: {
+    stepId: string;
+  };
+}
+
+export interface DiffCheckStepMessage {
+  type: 'DIFF_CHECK_STEP';
+  payload: {
+    projectId: string;
+    stepId: string;
+    selector: string;
+    url: string;
+  };
+}
+
+export interface DiffCheckResultMessage {
+  type: 'DIFF_CHECK_RESULT';
+  payload: {
+    projectId: string;
+    stepId: string;
+    status: 'unchanged' | 'changed' | 'missing';
+    details?: string;
+  };
+}
+
+export type SnapdocMessage =
+  | AnnotationAppliedMessage
+  | AnnotationRemovedMessage
+  | CaptureStatusMessage
+  | ClickCapturedMessage
+  | DiffCheckResultMessage
+  | DiffCheckStepMessage
+  | InjectAnnotationMessage
+  | NavigationDetectedMessage
+  | RemoveAnnotationMessage
+  | ScreenshotReadyMessage
+  | StartCaptureMessage
+  | StopCaptureMessage;
+
+export type MessageOfType<TType extends SnapdocMessage['type']> = Extract<
+  SnapdocMessage,
+  { type: TType }
+>;
