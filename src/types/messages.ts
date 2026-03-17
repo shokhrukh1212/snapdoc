@@ -33,6 +33,7 @@ export interface CaptureStatusMessage {
     status: 'idle' | 'capturing' | 'processing' | 'editing' | 'error';
     stepCount: number;
     errorMessage?: string;
+    projectId?: string;
   };
 }
 

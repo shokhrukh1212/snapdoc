@@ -82,6 +82,7 @@ async function notifyRuntime(message: SnapdocMessage): Promise<void> {
 async function notifyCaptureStatus(
   status: MessageOfType<'CAPTURE_STATUS'>['payload']['status'],
   errorMessage?: string,
+  projectId?: string,
 ): Promise<void> {
   const session = await getActiveSession();
 
@@ -91,6 +92,7 @@ async function notifyCaptureStatus(
       status,
       stepCount: session.steps.length,
       ...(errorMessage ? { errorMessage } : {}),
+      ...(projectId ? { projectId } : {}),
     },
   });
 }
@@ -487,7 +489,7 @@ export default defineBackground(() => {
       status: 'idle',
       activeTabId: null,
     });
-    await notifyCaptureStatus('idle');
+    await notifyCaptureStatus('idle', undefined, projectId ?? undefined);
 
     if (projectId) {
       void generateAndApplyCaptions(projectId);
