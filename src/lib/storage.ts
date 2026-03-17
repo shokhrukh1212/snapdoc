@@ -1,0 +1,72 @@
+import type { CapturedStep, SnapdocProject } from '../types/step';
+
+export interface CaptureSession {
+  status: 'idle' | 'capturing' | 'processing' | 'editing' | 'error';
+  activeTabId: number | null;
+  steps: CapturedStep[];
+  startedAt: number | null;
+}
+
+export const DEFAULT_CAPTURE_SESSION: CaptureSession = {
+  status: 'idle',
+  activeTabId: null,
+  steps: [],
+  startedAt: null,
+};
+
+export const captureSessionItem = storage.defineItem<CaptureSession>(
+  'session:captureSession',
+  {
+    fallback: DEFAULT_CAPTURE_SESSION,
+  },
+);
+
+export const projectIndexItem = storage.defineItem<string[]>(
+  'local:projectIndex',
+  {
+    fallback: [],
+  },
+);
+
+export async function getActiveSession(): Promise<CaptureSession> {
+  return captureSessionItem.getValue();
+}
+
+export async function saveActiveSession(session: CaptureSession): Promise<void> {
+  await captureSessionItem.setValue(session);
+}
+
+export async function clearActiveSession(): Promise<void> {
+  await captureSessionItem.setValue(DEFAULT_CAPTURE_SESSION);
+}
+
+export async function saveProject(project: SnapdocProject): Promise<void> {
+  await storage.setItem(`local:project:${project.id}`, project);
+
+  const projectIndex = await projectIndexItem.getValue();
+  if (!projectIndex.includes(project.id)) {
+    await projectIndexItem.setValue([...projectIndex, project.id]);
+  }
+}
+
+export async function getProject(id: string): Promise<SnapdocProject | null> {
+  return storage.getItem<SnapdocProject>(`local:project:${id}`);
+}
+
+export async function listProjects(): Promise<SnapdocProject[]> {
+  const projectIndex = await projectIndexItem.getValue();
+  const projects = await Promise.all(projectIndex.map((id) => getProject(id)));
+
+  return projects
+    .filter((project): project is SnapdocProject => project !== null)
+    .sort((left, right) => right.updatedAt - left.updatedAt);
+}
+
+export async function deleteProject(id: string): Promise<void> {
+  await storage.removeItem(`local:project:${id}`);
+
+  const projectIndex = await projectIndexItem.getValue();
+  await projectIndexItem.setValue(
+    projectIndex.filter((projectId) => projectId !== id),
+  );
+}

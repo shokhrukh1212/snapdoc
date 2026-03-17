@@ -9,6 +9,7 @@ export default defineConfig({
     description:
       'Capture browser workflows and generate step-by-step documentation',
     version: '0.1.0',
+    host_permissions: ['<all_urls>'],
     permissions: [
       'activeTab',
       'storage',

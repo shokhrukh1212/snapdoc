@@ -98,6 +98,7 @@ export default defineContentScript({
         payload: {
           tabId: 0,
           step,
+          devicePixelRatio: window.devicePixelRatio,
         },
       });
     };
@@ -183,10 +184,10 @@ export default defineContentScript({
     if (import.meta.env.COMMAND === 'serve') {
       const debugWindow = window as SnapdocDebugWindow;
       debugWindow.__snapdocStartCapture = () => {
-        handleMessage({ type: 'START_CAPTURE' });
+        void sendMessage({ type: 'START_CAPTURE' });
       };
       debugWindow.__snapdocStopCapture = () => {
-        handleMessage({ type: 'STOP_CAPTURE' });
+        void sendMessage({ type: 'STOP_CAPTURE' });
       };
     }
 
