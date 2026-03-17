@@ -1,4 +1,4 @@
-import type { CapturedStep, SnapdocProject } from '../types/step';
+import type { CapturedStep, SnapdocProject } from '../../types/step';
 
 function getStepCaption(step: CapturedStep, index: number): string {
   return step.userEditedCaption ?? step.caption ?? `Step ${index + 1}`;

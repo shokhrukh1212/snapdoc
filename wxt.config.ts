@@ -17,6 +17,7 @@ export default defineConfig({
       'tabs',
       'sidePanel',
       'offscreen',
+      'identity',
     ],
     action: {},
   },

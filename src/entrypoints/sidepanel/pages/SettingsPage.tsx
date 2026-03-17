@@ -1,5 +1,6 @@
 import { ApiKeySetup } from '../components/ApiKeySetup';
 import { NavHeader } from '../components/NavHeader';
+import { NotionAuthButton } from '../components/NotionAuthButton';
 
 export function SettingsPage() {
   const manifest = browser.runtime.getManifest();
@@ -10,6 +11,7 @@ export function SettingsPage() {
 
       <div className="flex-1 space-y-4 p-4">
         <ApiKeySetup />
+        <NotionAuthButton />
 
         <section className="rounded-3xl bg-white p-5 shadow-sm ring-1 ring-gray-200">
           <h2 className="text-lg font-semibold text-gray-900">Extension Info</h2>

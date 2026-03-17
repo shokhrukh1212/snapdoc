@@ -272,7 +272,20 @@ export function EditorPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-gray-50">
-      <NavHeader title={project.name} showBack rightAction={<ExportMenu project={project} />} />
+      <NavHeader
+        title={project.name}
+        showBack
+        rightAction={
+          <ExportMenu
+            project={project}
+            onExportMessage={(message, isError) => {
+              showToast({
+                message: isError ? `Export failed: ${message}` : message,
+              });
+            }}
+          />
+        }
+      />
 
       <div className="flex-1 space-y-4 p-4">
         <div className="rounded-3xl bg-white p-5 shadow-sm ring-1 ring-gray-200">
