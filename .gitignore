@@ -3,5 +3,7 @@ node_modules/
 .wxt/
 .output/
 dist/
+.env.local
+.env.*.local
 *.log
 .DS_Store

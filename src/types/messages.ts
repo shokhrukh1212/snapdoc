@@ -94,13 +94,32 @@ export interface DiffCheckResultMessage {
   };
 }
 
+export interface GenerateCaptionsMessage {
+  type: 'GENERATE_CAPTIONS';
+  payload: {
+    projectId: string;
+  };
+}
+
+export interface CaptionProgressMessage {
+  type: 'CAPTION_PROGRESS';
+  payload: {
+    projectId: string;
+    status: 'generating' | 'complete' | 'error';
+    source?: 'ai' | 'fallback';
+    error?: string;
+  };
+}
+
 export type SnapdocMessage =
   | AnnotationAppliedMessage
   | AnnotationRemovedMessage
+  | CaptionProgressMessage
   | CaptureStatusMessage
   | ClickCapturedMessage
   | DiffCheckResultMessage
   | DiffCheckStepMessage
+  | GenerateCaptionsMessage
   | InjectAnnotationMessage
   | NavigationDetectedMessage
   | RemoveAnnotationMessage

@@ -7,9 +7,11 @@ import {
 import {
   clearActiveSession,
   getActiveSession,
+  getProject,
   saveActiveSession,
   saveProject,
 } from '../lib/storage';
+import { generateCaptions } from '../lib/ai-caption';
 import type {
   MessageOfType,
   SnapdocMessage,
@@ -247,6 +249,58 @@ export default defineBackground(() => {
     });
   }
 
+  async function generateAndApplyCaptions(projectId: string): Promise<void> {
+    const project = await getProject(projectId);
+    if (!project || project.steps.length === 0) {
+      return;
+    }
+
+    await notifyRuntime({
+      type: 'CAPTION_PROGRESS',
+      payload: { projectId, status: 'generating' },
+    });
+
+    try {
+      const result = await generateCaptions(project.steps);
+
+      const updatedSteps = project.steps.map((step, index) => ({
+        ...step,
+        caption: result.captions[index] ?? step.caption,
+      }));
+
+      await saveProject({
+        ...project,
+        steps: updatedSteps,
+        updatedAt: Date.now(),
+      });
+
+      await notifyRuntime({
+        type: 'CAPTION_PROGRESS',
+        payload: {
+          projectId,
+          status: 'complete',
+          source: result.source,
+          ...(result.error ? { error: result.error } : {}),
+        },
+      });
+
+      console.debug('[Snapdoc] Captions generated', {
+        projectId,
+        source: result.source,
+        count: result.captions.length,
+      });
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Caption generation failed';
+
+      await notifyRuntime({
+        type: 'CAPTION_PROGRESS',
+        payload: { projectId, status: 'error', error: errorMessage },
+      });
+
+      console.error('[Snapdoc] Caption generation failed', { projectId, error });
+    }
+  }
+
   async function processStep(
     tabId: number,
     step: CapturedStep,
@@ -420,9 +474,12 @@ export default defineBackground(() => {
       });
     }
 
+    let projectId: string | null = null;
+
     if (session.steps.length > 0) {
       const project = createProjectFromSession(session);
       await saveProject(project);
+      projectId = project.id;
     }
 
     await saveActiveSession({
@@ -431,6 +488,10 @@ export default defineBackground(() => {
       activeTabId: null,
     });
     await notifyCaptureStatus('idle');
+
+    if (projectId) {
+      void generateAndApplyCaptions(projectId);
+    }
   }
 
   chrome.runtime.onMessage.addListener((message: unknown, sender) => {
@@ -464,6 +525,10 @@ export default defineBackground(() => {
 
       case 'NAVIGATION_DETECTED':
         console.debug('[Snapdoc] Navigation detected', message.payload);
+        return false;
+
+      case 'GENERATE_CAPTIONS':
+        void generateAndApplyCaptions(message.payload.projectId);
         return false;
 
       default:
