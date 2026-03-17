@@ -6,6 +6,7 @@ export interface ClickCapturedMessage {
     tabId: number;
     frameId?: number;
     step: CapturedStep;
+    devicePixelRatio: number;
   };
 }
 

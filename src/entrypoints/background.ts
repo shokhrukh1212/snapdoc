@@ -1,4 +1,483 @@
+import {
+  appendStepToSession,
+  createCaptureSession,
+  createProjectFromSession,
+  transitionCaptureSession,
+} from '../lib/capture-orchestrator';
+import {
+  clearActiveSession,
+  getActiveSession,
+  saveActiveSession,
+  saveProject,
+} from '../lib/storage';
+import type {
+  MessageOfType,
+  SnapdocMessage,
+} from '../types/messages';
+import type { OffscreenMessage } from '../types/offscreen-messages';
+import type { BoundingRect, CapturedStep } from '../types/step';
+
+const ANNOTATION_TIMEOUT_MS = 3000;
+const ANNOTATION_REMOVE_TIMEOUT_MS = 1000;
+const ANNOTATION_PAINT_DELAY_MS = 50;
+const CROP_PADDING = 40;
+
+function isCapturableTab(
+  tab: chrome.tabs.Tab | undefined,
+): tab is chrome.tabs.Tab & { id: number; windowId: number } {
+  if (!tab || typeof tab.id !== 'number' || typeof tab.windowId !== 'number') {
+    return false;
+  }
+
+  const url = tab.url ?? '';
+  return /^https?:\/\//.test(url);
+}
+
+function isSnapdocMessage(value: unknown): value is SnapdocMessage {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'type' in value &&
+    typeof value.type === 'string'
+  );
+}
+
+function isOffscreenMessage(value: unknown): value is OffscreenMessage {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'type' in value &&
+    typeof value.type === 'string' &&
+    (value.type === 'CROP_COMPLETE' ||
+      value.type === 'CROP_ERROR' ||
+      value.type === 'CROP_IMAGE')
+  );
+}
+
+function delay(timeoutMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, timeoutMs);
+  });
+}
+
+function isMissingReceiverError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.message.includes('Could not establish connection. Receiving end does not exist.')
+  );
+}
+
+async function notifyRuntime(message: SnapdocMessage): Promise<void> {
+  try {
+    await browser.runtime.sendMessage(message);
+  } catch (error) {
+    if (!isMissingReceiverError(error)) {
+      console.debug('[Snapdoc] Runtime broadcast skipped', error);
+    }
+  }
+}
+
+async function notifyCaptureStatus(
+  status: MessageOfType<'CAPTURE_STATUS'>['payload']['status'],
+  errorMessage?: string,
+): Promise<void> {
+  const session = await getActiveSession();
+
+  await notifyRuntime({
+    type: 'CAPTURE_STATUS',
+    payload: {
+      status,
+      stepCount: session.steps.length,
+      ...(errorMessage ? { errorMessage } : {}),
+    },
+  });
+}
+
 export default defineBackground(() => {
   void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+
+  async function ensureOffscreenDocument(): Promise<void> {
+    if (await chrome.offscreen.hasDocument()) {
+      return;
+    }
+
+    await chrome.offscreen.createDocument({
+      url: 'offscreen.html',
+      reasons: [chrome.offscreen.Reason.BLOBS],
+      justification: 'Crop screenshot images using Canvas API',
+    });
+  }
+
+  async function resolveCaptureTab(): Promise<
+    (chrome.tabs.Tab & { id: number; windowId: number }) | null
+  > {
+    const candidateQueries: chrome.tabs.QueryInfo[] = [
+      { active: true, currentWindow: true },
+      { active: true, lastFocusedWindow: true },
+      {},
+    ];
+
+    for (const query of candidateQueries) {
+      const tabs = await chrome.tabs.query(query);
+      const capturableTabs = tabs
+        .filter(isCapturableTab)
+        .sort(
+          (left, right) => (right.lastAccessed ?? 0) - (left.lastAccessed ?? 0),
+        );
+
+      if (capturableTabs.length > 0) {
+        return capturableTabs[0];
+      }
+    }
+
+    return null;
+  }
+
+  async function sendToTab(
+    tabId: number,
+    message: SnapdocMessage,
+  ): Promise<boolean> {
+    try {
+      await chrome.tabs.sendMessage(tabId, message);
+      return true;
+    } catch (error) {
+      console.warn('[Snapdoc] Failed to send message to tab', {
+        tabId,
+        messageType: message.type,
+        error,
+      });
+      return false;
+    }
+  }
+
+  async function resumeCaptureInTab(tabId: number): Promise<void> {
+    const session = await getActiveSession();
+    if (session.activeTabId !== tabId || session.status !== 'capturing') {
+      return;
+    }
+
+    await sendToTab(tabId, {
+      type: 'START_CAPTURE',
+    });
+  }
+
+  function waitForMessage<TType extends SnapdocMessage['type']>(
+    type: TType,
+    stepId: string,
+    timeoutMs: number = ANNOTATION_TIMEOUT_MS,
+  ): Promise<MessageOfType<TType> | null> {
+    return new Promise((resolve) => {
+      const timeoutId = setTimeout(() => {
+        chrome.runtime.onMessage.removeListener(listener);
+        resolve(null);
+      }, timeoutMs);
+
+      const listener = (message: unknown): void => {
+        if (!isSnapdocMessage(message) || message.type !== type) {
+          return;
+        }
+
+        if (
+          !('payload' in message) ||
+          typeof message.payload !== 'object' ||
+          message.payload === null ||
+          !('stepId' in message.payload) ||
+          message.payload.stepId !== stepId
+        ) {
+          return;
+        }
+
+        clearTimeout(timeoutId);
+        chrome.runtime.onMessage.removeListener(listener);
+        resolve(message as MessageOfType<TType>);
+      };
+
+      chrome.runtime.onMessage.addListener(listener);
+    });
+  }
+
+  async function cropViaOffscreen(
+    stepId: string,
+    screenshotDataUrl: string,
+    boundingRect: BoundingRect,
+    devicePixelRatio: number,
+  ): Promise<string | null> {
+    await ensureOffscreenDocument();
+
+    const response = await chrome.runtime.sendMessage({
+      type: 'CROP_IMAGE',
+      payload: {
+        stepId,
+        screenshotDataUrl,
+        boundingRect,
+        devicePixelRatio,
+        padding: CROP_PADDING,
+      },
+    });
+
+    if (!isOffscreenMessage(response)) {
+      console.warn('[Snapdoc] Offscreen crop returned an invalid response');
+      return null;
+    }
+
+    if (response.type === 'CROP_ERROR') {
+      console.warn('[Snapdoc] Offscreen crop failed', response.payload);
+      return null;
+    }
+
+    if (response.type === 'CROP_COMPLETE') {
+      return response.payload.croppedDataUrl;
+    }
+
+    return null;
+  }
+
+  async function persistStep(step: CapturedStep): Promise<void> {
+    const session = await getActiveSession();
+    const nextSession = appendStepToSession(session, step);
+
+    await saveActiveSession(nextSession);
+    await notifyRuntime({
+      type: 'SCREENSHOT_READY',
+      payload: {
+        stepId: step.id,
+        screenshotDataUrl: step.screenshotDataUrl ?? '',
+        croppedScreenshotDataUrl: step.croppedScreenshotDataUrl,
+      },
+    });
+  }
+
+  async function processStep(
+    tabId: number,
+    step: CapturedStep,
+    devicePixelRatio: number,
+  ): Promise<void> {
+    const currentSession = await getActiveSession();
+    if (
+      currentSession.status !== 'capturing' &&
+      currentSession.status !== 'processing'
+    ) {
+      console.debug('[Snapdoc] Ignoring step because capture session is not active');
+      return;
+    }
+
+    if (currentSession.activeTabId !== tabId) {
+      console.debug('[Snapdoc] Ignoring step from non-active capture tab', {
+        tabId,
+        activeTabId: currentSession.activeTabId,
+      });
+      return;
+    }
+
+    await saveActiveSession(
+      transitionCaptureSession(currentSession, 'processing'),
+    );
+    await notifyCaptureStatus('processing');
+
+    let annotationApplied = false;
+    let screenshotDataUrl: string | null = null;
+
+    try {
+      const annotationAppliedPromise = waitForMessage(
+        'ANNOTATION_APPLIED',
+        step.id,
+      );
+
+      await sendToTab(tabId, {
+        type: 'INJECT_ANNOTATION',
+        payload: {
+          stepId: step.id,
+          selector: step.selector,
+        },
+      });
+
+      annotationApplied = (await annotationAppliedPromise) !== null;
+
+      if (!annotationApplied) {
+        console.warn('[Snapdoc] Annotation apply timed out', {
+          stepId: step.id,
+          selector: step.selector,
+        });
+      }
+
+      await delay(ANNOTATION_PAINT_DELAY_MS);
+
+      const tab = await chrome.tabs.get(tabId);
+      screenshotDataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, {
+        format: 'jpeg',
+        quality: 85,
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Failed to capture screenshot';
+
+      console.error('[Snapdoc] Step processing failed', {
+        stepId: step.id,
+        error,
+      });
+
+      const session = await getActiveSession();
+      await saveActiveSession(
+        transitionCaptureSession(session, 'error'),
+      );
+      await notifyCaptureStatus('error', message);
+      return;
+    } finally {
+      const annotationRemovedPromise = waitForMessage(
+        'ANNOTATION_REMOVED',
+        step.id,
+        ANNOTATION_REMOVE_TIMEOUT_MS,
+      );
+
+      await sendToTab(tabId, {
+        type: 'REMOVE_ANNOTATION',
+        payload: {
+          stepId: step.id,
+        },
+      });
+
+      await annotationRemovedPromise;
+    }
+
+    try {
+      const croppedScreenshotDataUrl = screenshotDataUrl
+        ? await cropViaOffscreen(
+            step.id,
+            screenshotDataUrl,
+            step.elementMetadata.boundingRect,
+            devicePixelRatio,
+          )
+        : null;
+
+      const completedStep: CapturedStep = {
+        ...step,
+        annotationApplied,
+        screenshotDataUrl,
+        croppedScreenshotDataUrl,
+      };
+
+      await persistStep(completedStep);
+
+      const session = await getActiveSession();
+      if (session.status === 'processing') {
+        await saveActiveSession(
+          transitionCaptureSession(session, 'capturing'),
+        );
+        await notifyCaptureStatus('capturing');
+      }
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Failed to finalize captured step';
+
+      console.error('[Snapdoc] Failed to finalize captured step', {
+        stepId: step.id,
+        error,
+      });
+
+      const session = await getActiveSession();
+      await saveActiveSession(
+        transitionCaptureSession(session, 'error'),
+      );
+      await notifyCaptureStatus('error', message);
+    }
+  }
+
+  async function handleStartCapture(): Promise<void> {
+    try {
+      const activeTab = await resolveCaptureTab();
+
+      if (!activeTab) {
+        throw new Error('No capturable webpage tab found to start capture');
+      }
+
+      await saveActiveSession(createCaptureSession(activeTab.id));
+
+      const started = await sendToTab(activeTab.id, {
+        type: 'START_CAPTURE',
+      });
+
+      if (!started) {
+        throw new Error('Failed to initialize capture in the active tab');
+      }
+
+      await notifyCaptureStatus('capturing');
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Failed to start capture';
+
+      console.error('[Snapdoc] Failed to start capture', error);
+      await clearActiveSession();
+      await notifyCaptureStatus('error', message);
+    }
+  }
+
+  async function handleStopCapture(): Promise<void> {
+    const session = await getActiveSession();
+
+    if (session.activeTabId !== null) {
+      await sendToTab(session.activeTabId, {
+        type: 'STOP_CAPTURE',
+      });
+    }
+
+    if (session.steps.length > 0) {
+      const project = createProjectFromSession(session);
+      await saveProject(project);
+    }
+
+    await saveActiveSession({
+      ...session,
+      status: 'idle',
+      activeTabId: null,
+    });
+    await notifyCaptureStatus('idle');
+  }
+
+  chrome.runtime.onMessage.addListener((message: unknown, sender) => {
+    if (!isSnapdocMessage(message)) {
+      return false;
+    }
+
+    switch (message.type) {
+      case 'CLICK_CAPTURED': {
+        const tabId = sender.tab?.id ?? message.payload.tabId;
+        if (typeof tabId !== 'number') {
+          console.warn('[Snapdoc] Received click event without a valid tab ID');
+          return false;
+        }
+
+        void processStep(
+          tabId,
+          message.payload.step,
+          message.payload.devicePixelRatio,
+        );
+        return false;
+      }
+
+      case 'START_CAPTURE':
+        void handleStartCapture();
+        return false;
+
+      case 'STOP_CAPTURE':
+        void handleStopCapture();
+        return false;
+
+      case 'NAVIGATION_DETECTED':
+        console.debug('[Snapdoc] Navigation detected', message.payload);
+        return false;
+
+      default:
+        return false;
+    }
+  });
+
+  chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    if (changeInfo.status !== 'complete' || !isCapturableTab(tab)) {
+      return;
+    }
+
+    void resumeCaptureInTab(tabId);
+  });
+
   console.log('Snapdoc service worker initialized');
 });
