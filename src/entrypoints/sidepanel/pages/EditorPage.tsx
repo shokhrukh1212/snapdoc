@@ -304,10 +304,21 @@ export function EditorPage() {
               onClick={() => {
                 void handleRegenerateCaptions();
               }}
-              disabled={captionStatus === 'generating'}
+              disabled={captionStatus === 'generating' || project.steps.length === 0}
               className="rounded-2xl border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:text-gray-400"
             >
               {captionStatus === 'generating' ? 'Generating...' : 'Regenerate Captions'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                navigateTo('diff-results', { projectId: projectId ?? undefined });
+              }}
+              disabled={!projectId || project.steps.length === 0}
+              className="rounded-2xl border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:text-gray-400"
+            >
+              Check for Changes
             </button>
           </div>
 

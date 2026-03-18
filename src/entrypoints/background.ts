@@ -6,12 +6,17 @@ import {
 } from '../lib/capture-orchestrator';
 import {
   clearActiveSession,
+  DEFAULT_CAPTURE_SESSION,
   getActiveSession,
   getProject,
   saveActiveSession,
   saveProject,
+  type CaptureSession,
 } from '../lib/storage';
-import { generateCaptions } from '../lib/ai-caption';
+import {
+  generateCaptions,
+  generateFallbackCaptions,
+} from '../lib/ai-caption';
 import type {
   MessageOfType,
   SnapdocMessage,
@@ -467,6 +472,156 @@ export default defineBackground(() => {
     }
   }
 
+  async function handleStartRecapture(
+    projectId: string,
+    stepId: string,
+    tabId: number,
+  ): Promise<void> {
+    try {
+      await saveActiveSession({
+        ...DEFAULT_CAPTURE_SESSION,
+        status: 'capturing',
+        activeTabId: tabId,
+        startedAt: Date.now(),
+        recaptureMode: true,
+        recaptureProjectId: projectId,
+        recaptureStepId: stepId,
+      });
+
+      const started = await sendToTab(tabId, {
+        type: 'START_CAPTURE',
+      });
+
+      if (!started) {
+        throw new Error('Failed to start re-capture in the active tab');
+      }
+
+      await notifyCaptureStatus('capturing');
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Failed to start re-capture';
+
+      console.error('[Snapdoc] Failed to start re-capture', error);
+      await clearActiveSession();
+      await notifyRuntime({
+        type: 'RECAPTURE_COMPLETE',
+        payload: {
+          projectId,
+          stepId,
+          success: false,
+          error: message,
+        },
+      });
+    }
+  }
+
+  async function handleRecaptureComplete(
+    session: CaptureSession,
+  ): Promise<void> {
+    const { recaptureProjectId, recaptureStepId, activeTabId } = session;
+
+    if (!recaptureProjectId || !recaptureStepId) {
+      return;
+    }
+
+    try {
+      const newStep = session.steps[session.steps.length - 1];
+      if (!newStep) {
+        throw new Error('No captured step found in session');
+      }
+
+      const project = await getProject(recaptureProjectId);
+      if (!project) {
+        throw new Error('Project not found');
+      }
+
+      const targetIndex = project.steps.findIndex(
+        (step) => step.id === recaptureStepId,
+      );
+      if (targetIndex === -1) {
+        throw new Error('Target step not found in project');
+      }
+
+      const originalStep = project.steps[targetIndex];
+      const [fallbackCaption] = generateFallbackCaptions([
+        {
+          ...newStep,
+          index: originalStep.index,
+        },
+      ]);
+
+      const replacedStep: CapturedStep = {
+        ...newStep,
+        id: recaptureStepId,
+        index: originalStep.index,
+        caption: fallbackCaption,
+        userEditedCaption: null,
+      };
+
+      const updatedSteps = [...project.steps];
+      updatedSteps[targetIndex] = replacedStep;
+
+      await saveProject({
+        ...project,
+        steps: updatedSteps,
+        updatedAt: Date.now(),
+      });
+
+      if (activeTabId !== null) {
+        await sendToTab(activeTabId, {
+          type: 'STOP_CAPTURE',
+        });
+      }
+
+      await clearActiveSession();
+      await notifyCaptureStatus('idle');
+      await notifyRuntime({
+        type: 'RECAPTURE_COMPLETE',
+        payload: {
+          projectId: recaptureProjectId,
+          stepId: recaptureStepId,
+          success: true,
+        },
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Re-capture failed';
+
+      console.error('[Snapdoc] Re-capture completion failed', error);
+
+      if (activeTabId !== null) {
+        await sendToTab(activeTabId, {
+          type: 'STOP_CAPTURE',
+        });
+      }
+
+      await clearActiveSession();
+      await notifyCaptureStatus('idle');
+      await notifyRuntime({
+        type: 'RECAPTURE_COMPLETE',
+        payload: {
+          projectId: recaptureProjectId,
+          stepId: recaptureStepId,
+          success: false,
+          error: message,
+        },
+      });
+    }
+  }
+
+  async function handleStopRecapture(): Promise<void> {
+    const session = await getActiveSession();
+
+    if (session.activeTabId !== null) {
+      await sendToTab(session.activeTabId, {
+        type: 'STOP_CAPTURE',
+      });
+    }
+
+    await clearActiveSession();
+    await notifyCaptureStatus('idle');
+  }
+
   async function handleStopCapture(): Promise<void> {
     const session = await getActiveSession();
 
@@ -509,11 +664,18 @@ export default defineBackground(() => {
           return false;
         }
 
-        void processStep(
-          tabId,
-          message.payload.step,
-          message.payload.devicePixelRatio,
-        );
+        void (async () => {
+          await processStep(
+            tabId,
+            message.payload.step,
+            message.payload.devicePixelRatio,
+          );
+
+          const session = await getActiveSession();
+          if (session.recaptureMode) {
+            await handleRecaptureComplete(session);
+          }
+        })();
         return false;
       }
 
@@ -523,6 +685,18 @@ export default defineBackground(() => {
 
       case 'STOP_CAPTURE':
         void handleStopCapture();
+        return false;
+
+      case 'START_RECAPTURE':
+        void handleStartRecapture(
+          message.payload.projectId,
+          message.payload.stepId,
+          message.payload.tabId,
+        );
+        return false;
+
+      case 'STOP_RECAPTURE':
+        void handleStopRecapture();
         return false;
 
       case 'NAVIGATION_DETECTED':

@@ -1,5 +1,21 @@
 import type { ParentContext, StepElementMetadata } from '../types/step';
 
+const INTERACTIVE_SELECTOR = [
+  'button',
+  'a[href]',
+  'input',
+  'select',
+  'textarea',
+  'label',
+  '[role="button"]',
+  '[role="link"]',
+  '[role="checkbox"]',
+  '[role="radio"]',
+  '[role="tab"]',
+  '[role="menuitem"]',
+  '[contenteditable="true"]',
+].join(', ');
+
 function toTextSnippet(value: string | null | undefined, maxLength: number): string | null {
   if (!value) {
     return null;
@@ -20,6 +36,10 @@ function toBoundingRect(element: Element): StepElementMetadata['boundingRect'] {
     right: rect.right,
     bottom: rect.bottom,
   };
+}
+
+export function resolveCaptureElement(element: Element): Element {
+  return element.closest(INTERACTIVE_SELECTOR) ?? element;
 }
 
 export function extractParentContext(element: Element): ParentContext | null {

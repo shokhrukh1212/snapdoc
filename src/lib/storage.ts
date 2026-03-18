@@ -5,6 +5,9 @@ export interface CaptureSession {
   activeTabId: number | null;
   steps: CapturedStep[];
   startedAt: number | null;
+  recaptureMode: boolean;
+  recaptureProjectId: string | null;
+  recaptureStepId: string | null;
 }
 
 export const DEFAULT_CAPTURE_SESSION: CaptureSession = {
@@ -12,6 +15,9 @@ export const DEFAULT_CAPTURE_SESSION: CaptureSession = {
   activeTabId: null,
   steps: [],
   startedAt: null,
+  recaptureMode: false,
+  recaptureProjectId: null,
+  recaptureStepId: null,
 };
 
 export const captureSessionItem = storage.defineItem<CaptureSession>(
@@ -29,7 +35,12 @@ export const projectIndexItem = storage.defineItem<string[]>(
 );
 
 export async function getActiveSession(): Promise<CaptureSession> {
-  return captureSessionItem.getValue();
+  const session = await captureSessionItem.getValue();
+
+  return {
+    ...DEFAULT_CAPTURE_SESSION,
+    ...session,
+  };
 }
 
 export async function saveActiveSession(session: CaptureSession): Promise<void> {
