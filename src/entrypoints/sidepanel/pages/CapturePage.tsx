@@ -12,6 +12,7 @@ export function CapturePage() {
     captionStatus,
     captionSource,
     captionError,
+    captureError,
     startCapture,
     stopCapture,
   } = useCaptureState();
@@ -63,6 +64,12 @@ export function CapturePage() {
           {captionError ? (
             <div className="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-800">
               {captionError}
+            </div>
+          ) : null}
+
+          {captureError ? (
+            <div className="mt-3 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-700">
+              {captureError}
             </div>
           ) : null}
         </div>

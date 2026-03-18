@@ -9,6 +9,7 @@ import { DiffResultsPage } from './pages/DiffResultsPage';
 import { EditorPage } from './pages/EditorPage';
 import { ProjectLibraryPage } from './pages/ProjectLibraryPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 export function App() {
   const [currentView, setCurrentView] = useState<View>('library');
@@ -39,10 +40,12 @@ export function App() {
   }
 
   return (
-    <NavigationProvider value={{ currentView, params, navigateTo }}>
-      <div className="flex min-h-screen flex-col bg-gray-50 text-gray-900">
-        {renderCurrentView()}
-      </div>
-    </NavigationProvider>
+    <ErrorBoundary>
+      <NavigationProvider value={{ currentView, params, navigateTo }}>
+        <div className="flex min-h-screen flex-col bg-gray-50 text-gray-900">
+          {renderCurrentView()}
+        </div>
+      </NavigationProvider>
+    </ErrorBoundary>
   );
 }

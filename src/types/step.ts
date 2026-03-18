@@ -5,6 +5,10 @@ export interface BoundingRect {
   height: number;
   right: number;
   bottom: number;
+  pageTop?: number;
+  pageLeft?: number;
+  pageRight?: number;
+  pageBottom?: number;
 }
 
 export interface ParentContext {

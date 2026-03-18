@@ -25,6 +25,7 @@ export function useCaptureState() {
     null,
   );
   const [captionError, setCaptionError] = useState<string | null>(null);
+  const [captureError, setCaptureError] = useState<string | null>(null);
 
   useEffect(() => {
     const handleMessage = (message: unknown): void => {
@@ -34,6 +35,10 @@ export function useCaptureState() {
 
       if (message.type === 'CAPTURE_STATUS' && message.payload.projectId) {
         setLastProjectId(message.payload.projectId);
+      }
+
+      if (message.type === 'CAPTURE_STATUS') {
+        setCaptureError(message.payload.errorMessage ?? null);
       }
 
       if (message.type === 'CAPTION_PROGRESS') {
@@ -54,6 +59,7 @@ export function useCaptureState() {
     setCaptionStatus('idle');
     setCaptionSource(null);
     setCaptionError(null);
+    setCaptureError(null);
     setLastProjectId(null);
     await browser.runtime.sendMessage({ type: 'START_CAPTURE' });
   }, []);
@@ -68,6 +74,7 @@ export function useCaptureState() {
     captionStatus,
     captionSource,
     captionError,
+    captureError,
     startCapture,
     stopCapture,
   };

@@ -1,14 +1,33 @@
+export interface DiffDiagnostics {
+  selector: string;
+  originalTagName: string | null;
+  matchedTagName: string | null;
+  matchedText: string | null;
+  matchedHtmlSnippet: string | null;
+  originalTop: number;
+  currentTop: number | null;
+  originalLeft: number;
+  currentLeft: number | null;
+  originalPageTop: number | null;
+  currentPageTop: number | null;
+  originalPageLeft: number | null;
+  currentPageLeft: number | null;
+}
+
 export type DiffStepStatus = 'unchanged' | 'changed' | 'missing';
 
 export interface DiffCheckInput {
   stepId: string;
   selector: string;
   originalText: string | null;
+  originalTagName: string | null;
   originalBoundingRect: {
     top: number;
     left: number;
     width: number;
     height: number;
+    pageTop?: number;
+    pageLeft?: number;
   };
 }
 
@@ -16,12 +35,14 @@ export interface DiffCheckOutput {
   stepId: string;
   status: DiffStepStatus;
   details?: string;
+  diagnostics?: DiffDiagnostics;
 }
 
 export interface DiffStepResult {
   stepId: string;
   status: DiffStepStatus;
   details?: string;
+  diagnostics?: DiffDiagnostics;
 }
 
 export interface DiffCheckResult {

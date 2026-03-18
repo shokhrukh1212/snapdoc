@@ -35,6 +35,10 @@ function toBoundingRect(element: Element): StepElementMetadata['boundingRect'] {
     height: rect.height,
     right: rect.right,
     bottom: rect.bottom,
+    pageTop: rect.top + window.scrollY,
+    pageLeft: rect.left + window.scrollX,
+    pageRight: rect.right + window.scrollX,
+    pageBottom: rect.bottom + window.scrollY,
   };
 }
 

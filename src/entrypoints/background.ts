@@ -13,6 +13,7 @@ import {
   saveProject,
   type CaptureSession,
 } from '../lib/storage';
+import { getUnsupportedPageReason, isCapturableUrl } from '../lib/page-support';
 import {
   generateCaptions,
   generateFallbackCaptions,
@@ -36,8 +37,7 @@ function isCapturableTab(
     return false;
   }
 
-  const url = tab.url ?? '';
-  return /^https?:\/\//.test(url);
+  return isCapturableUrl(tab.url);
 }
 
 function isSnapdocMessage(value: unknown): value is SnapdocMessage {
@@ -118,28 +118,42 @@ export default defineBackground(() => {
   }
 
   async function resolveCaptureTab(): Promise<
-    (chrome.tabs.Tab & { id: number; windowId: number }) | null
-  > {
-    const candidateQueries: chrome.tabs.QueryInfo[] = [
-      { active: true, currentWindow: true },
-      { active: true, lastFocusedWindow: true },
-      {},
-    ];
-
-    for (const query of candidateQueries) {
-      const tabs = await chrome.tabs.query(query);
-      const capturableTabs = tabs
-        .filter(isCapturableTab)
-        .sort(
-          (left, right) => (right.lastAccessed ?? 0) - (left.lastAccessed ?? 0),
-        );
-
-      if (capturableTabs.length > 0) {
-        return capturableTabs[0];
+    | {
+        tab: chrome.tabs.Tab & { id: number; windowId: number };
+        error?: undefined;
       }
+    | {
+        tab?: undefined;
+        error: string;
+      }
+  > {
+    const [activeTab] = await chrome.tabs.query({
+      active: true,
+      currentWindow: true,
+    });
+
+    if (!activeTab) {
+      return {
+        error: 'Open a webpage to start capture.',
+      };
     }
 
-    return null;
+    const unsupportedReason = getUnsupportedPageReason(activeTab.url);
+    if (unsupportedReason) {
+      return {
+        error: unsupportedReason,
+      };
+    }
+
+    if (!isCapturableTab(activeTab)) {
+      return {
+        error: 'Open a normal website tab to start capture.',
+      };
+    }
+
+    return {
+      tab: activeTab,
+    };
   }
 
   async function sendToTab(
@@ -445,11 +459,13 @@ export default defineBackground(() => {
 
   async function handleStartCapture(): Promise<void> {
     try {
-      const activeTab = await resolveCaptureTab();
+      const resolvedCaptureTab = await resolveCaptureTab();
 
-      if (!activeTab) {
-        throw new Error('No capturable webpage tab found to start capture');
+      if (!resolvedCaptureTab.tab) {
+        throw new Error(resolvedCaptureTab.error);
       }
+
+      const activeTab = resolvedCaptureTab.tab;
 
       await saveActiveSession(createCaptureSession(activeTab.id));
 

@@ -88,10 +88,23 @@ export function ExportMenu({ project, onExportMessage }: ExportMenuProps) {
   }, [isOpen, notionAuth, searchQuery, showNotionPicker]);
 
   async function handleMarkdownExport(): Promise<void> {
-    downloadMarkdown(project);
-    setIsOpen(false);
-    setShowNotionPicker(false);
-    onExportMessage?.(`Markdown exported: ${project.name}.md`);
+    setExportStatus('exporting');
+
+    try {
+      const result = await downloadMarkdown(project);
+      setExportStatus('success');
+      setIsOpen(false);
+      setShowNotionPicker(false);
+      onExportMessage?.(result.message);
+    } catch (error) {
+      setExportStatus('error');
+      onExportMessage?.(
+        error instanceof Error
+          ? error.message
+          : 'Failed to export Markdown package.',
+        true,
+      );
+    }
   }
 
   async function handleNotionClick(): Promise<void> {
@@ -216,9 +229,10 @@ export function ExportMenu({ project, onExportMessage }: ExportMenuProps) {
                 onClick={() => {
                   void handleMarkdownExport();
                 }}
+                disabled={exportStatus === 'exporting'}
                 className="w-full rounded-xl px-3 py-2 text-left text-sm text-gray-800 transition hover:bg-gray-100"
               >
-                Markdown (.md)
+                Markdown package (.zip)
               </button>
               <button
                 type="button"
