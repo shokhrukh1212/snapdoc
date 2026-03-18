@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+import { getStorageUsageSummary, type StorageUsageSummary } from '../../../lib/storage-cleanup';
 import { saveProject } from '../../../lib/storage';
 import type { SnapdocProject } from '../../../types/step';
 import { EmptyState } from '../components/EmptyState';
@@ -12,6 +14,11 @@ export function ProjectLibraryPage() {
   const { navigateTo } = useNavigation();
   const { projects, loading, deleteProject } = useProjects();
   const { toast, showToast, dismissToast } = useToast();
+  const [storageUsage, setStorageUsage] = useState<StorageUsageSummary | null>(null);
+
+  useEffect(() => {
+    void getStorageUsageSummary().then(setStorageUsage);
+  }, [projects.length]);
 
   async function handleDelete(project: SnapdocProject): Promise<void> {
     await deleteProject(project.id);
@@ -45,6 +52,19 @@ export function ProjectLibraryPage() {
       />
 
       <div className="flex-1 space-y-4 p-4">
+        {storageUsage && storageUsage.level !== 'normal' ? (
+          <div
+            className={`rounded-2xl border px-4 py-3 text-sm ${
+              storageUsage.level === 'critical'
+                ? 'border-red-200 bg-red-50 text-red-700'
+                : 'border-amber-200 bg-amber-50 text-amber-800'
+            }`}
+          >
+            Snapdoc is using {storageUsage.usedMegabytes} MB of local storage.
+            Export older guides and delete unused projects to keep the library responsive.
+          </div>
+        ) : null}
+
         <button
           type="button"
           onClick={() => {

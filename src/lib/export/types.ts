@@ -6,6 +6,7 @@ export interface ExportResult {
   success: boolean;
   message: string;
   url?: string;
+  fileName?: string;
 }
 
 export interface NotionAuthState {

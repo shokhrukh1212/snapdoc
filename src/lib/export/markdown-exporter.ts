@@ -1,10 +1,65 @@
+import JSZip from 'jszip';
 import type { CapturedStep, SnapdocProject } from '../../types/step';
+import type { ExportResult } from './types';
 
 function getStepCaption(step: CapturedStep, index: number): string {
   return step.userEditedCaption ?? step.caption ?? `Step ${index + 1}`;
 }
 
-export function generateMarkdown(project: SnapdocProject): string {
+function sanitizeFileName(value: string): string {
+  return value.replace(/[^a-zA-Z0-9-_ ]/g, '').trim() || 'snapdoc-guide';
+}
+
+function getStepImage(step: CapturedStep): string | null {
+  return step.croppedScreenshotDataUrl ?? step.screenshotDataUrl;
+}
+
+function getExtensionForMimeType(mimeType: string): string {
+  switch (mimeType) {
+    case 'image/png':
+      return 'png';
+    case 'image/webp':
+      return 'webp';
+    case 'image/jpeg':
+    default:
+      return 'jpg';
+  }
+}
+
+function parseDataUrl(dataUrl: string): {
+  mimeType: string;
+  bytes: Uint8Array;
+} {
+  const match = dataUrl.match(/^data:(.+?);base64,(.+)$/);
+  if (!match) {
+    throw new Error('Invalid screenshot data URL');
+  }
+
+  const [, mimeType, base64] = match;
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+
+  return { mimeType, bytes };
+}
+
+function buildImageFileName(step: CapturedStep, index: number, mimeType: string): string {
+  const baseName = `step-${index + 1}`;
+  return `${baseName}.${getExtensionForMimeType(mimeType)}`;
+}
+
+function stripStepPrefix(caption: string, index: number): string {
+  const numberedPrefix = new RegExp(`^Step\\s+${index + 1}\\s*:\\s*`, 'i');
+  return caption.replace(numberedPrefix, '').trim();
+}
+
+export function generateMarkdown(
+  project: SnapdocProject,
+  imageReferences: Map<string, string>,
+): string {
   const lines: string[] = [
     `# ${project.name}`,
     '',
@@ -14,13 +69,18 @@ export function generateMarkdown(project: SnapdocProject): string {
 
   project.steps.forEach((step, index) => {
     const caption = getStepCaption(step, index);
-    const imageUrl = step.croppedScreenshotDataUrl ?? step.screenshotDataUrl;
+    const bodyText = stripStepPrefix(caption, index) || caption;
+    const imageUrl = imageReferences.get(step.id);
 
-    lines.push(`## ${caption}`);
+    lines.push(`## Step ${index + 1}`);
+    lines.push('');
+    lines.push(bodyText);
+    lines.push('');
+    lines.push(`URL: ${step.url}`);
     lines.push('');
 
     if (imageUrl) {
-      lines.push(`![${caption}](${imageUrl})`);
+      lines.push(`![Step ${index + 1} screenshot](${imageUrl})`);
       lines.push('');
     }
   });
@@ -28,15 +88,45 @@ export function generateMarkdown(project: SnapdocProject): string {
   return lines.join('\n');
 }
 
-export function downloadMarkdown(project: SnapdocProject): void {
-  const markdown = generateMarkdown(project);
-  const blob = new Blob([markdown], { type: 'text/markdown' });
+export async function downloadMarkdown(project: SnapdocProject): Promise<ExportResult> {
+  const archiveName = `${sanitizeFileName(project.name)}.zip`;
+  const zip = new JSZip();
+  const imagesFolder = zip.folder('images');
+  const imageReferences = new Map<string, string>();
+
+  if (!imagesFolder) {
+    throw new Error('Failed to create image folder for Markdown export');
+  }
+
+  project.steps.forEach((step, index) => {
+    const image = getStepImage(step);
+    if (!image) {
+      return;
+    }
+
+    const { mimeType, bytes } = parseDataUrl(image);
+    const fileName = buildImageFileName(step, index, mimeType);
+
+    imagesFolder.file(fileName, bytes);
+    imageReferences.set(step.id, `./images/${fileName}`);
+  });
+
+  const markdown = generateMarkdown(project, imageReferences);
+  zip.file('guide.md', markdown);
+
+  const blob = await zip.generateAsync({ type: 'blob' });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
 
   anchor.href = url;
-  anchor.download = `${project.name.replace(/[^a-zA-Z0-9-_ ]/g, '').trim() || 'snapdoc-guide'}.md`;
+  anchor.download = archiveName;
   anchor.click();
 
   URL.revokeObjectURL(url);
+
+  return {
+    success: true,
+    message: `Markdown package exported: ${archiveName}`,
+    fileName: archiveName,
+  };
 }

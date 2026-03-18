@@ -59,6 +59,22 @@ function injectedDiffCheck(
   positionThreshold: number,
 ): DiffCheckOutput[] {
   const shadowSelectorSeparator = ' >>> ';
+  const MAX_TEXT_LENGTH = 200;
+  const MAX_HTML_LENGTH = 240;
+
+  const normalizeText = (value: string | null | undefined): string | null => {
+    if (!value) {
+      return null;
+    }
+
+    const normalized = value.replace(/\s+/g, ' ').trim();
+    return normalized ? normalized.slice(0, MAX_TEXT_LENGTH) : null;
+  };
+
+  const toHtmlSnippet = (value: string | null | undefined): string | null => {
+    const normalized = normalizeText(value);
+    return normalized ? normalized.slice(0, MAX_HTML_LENGTH) : null;
+  };
 
   const findElement = (selector: string): Element | null => {
     try {
@@ -98,37 +114,74 @@ function injectedDiffCheck(
   };
 
   return steps.map((step) => {
+    const baseDiagnostics = {
+      selector: step.selector,
+      originalTagName: step.originalTagName,
+      matchedTagName: null,
+      matchedText: null,
+      matchedHtmlSnippet: null,
+      originalTop: step.originalBoundingRect.top,
+      currentTop: null,
+      originalLeft: step.originalBoundingRect.left,
+      currentLeft: null,
+      originalPageTop: step.originalBoundingRect.pageTop ?? null,
+      currentPageTop: null,
+      originalPageLeft: step.originalBoundingRect.pageLeft ?? null,
+      currentPageLeft: null,
+    };
+
     try {
       const element = findElement(step.selector);
 
       if (!(element instanceof HTMLElement)) {
+        console.debug('[Snapdoc] Diff check selector missing', baseDiagnostics);
         return {
           stepId: step.stepId,
           status: 'missing',
           details: 'Element not found',
+          diagnostics: baseDiagnostics,
+        };
+      }
+
+      const matchedTagName = element.tagName.toLowerCase();
+      const currentText = normalizeText(element.innerText ?? element.textContent) ?? '';
+      const rect = element.getBoundingClientRect();
+      const currentPageTop = rect.top + window.scrollY;
+      const currentPageLeft = rect.left + window.scrollX;
+      const diagnostics = {
+        ...baseDiagnostics,
+        matchedTagName,
+        matchedText: currentText || null,
+        matchedHtmlSnippet: toHtmlSnippet(element.outerHTML),
+        currentTop: rect.top,
+        currentLeft: rect.left,
+        currentPageTop,
+        currentPageLeft,
+      };
+
+      console.debug('[Snapdoc] Diff check element match', diagnostics);
+
+      if (step.originalTagName && matchedTagName !== step.originalTagName) {
+        return {
+          stepId: step.stepId,
+          status: 'missing',
+          details: `Matched ${matchedTagName} instead of ${step.originalTagName}`,
+          diagnostics,
         };
       }
 
       const changes: string[] = [];
-      const currentText = element.innerText?.trim().slice(0, 200) ?? '';
-      const originalText = step.originalText?.trim() ?? '';
+      const originalText = normalizeText(step.originalText) ?? '';
 
       if (currentText !== originalText) {
         changes.push('Text changed');
       }
 
-      const rect = element.getBoundingClientRect();
-      const topDelta = Math.abs(rect.top - step.originalBoundingRect.top);
-      const leftDelta = Math.abs(rect.left - step.originalBoundingRect.left);
-      const referenceWidth = Math.max(
-        rect.width,
-        step.originalBoundingRect.width,
-        1,
-      );
-      const meaningfulHorizontalShift =
-        leftDelta > positionThreshold && leftDelta > referenceWidth * 0.5;
+      const originalPageTop =
+        step.originalBoundingRect.pageTop ?? step.originalBoundingRect.top;
+      const topDelta = Math.abs(currentPageTop - originalPageTop);
 
-      if (topDelta > positionThreshold || meaningfulHorizontalShift) {
+      if (topDelta > positionThreshold) {
         changes.push('Position changed');
       }
 
@@ -136,12 +189,15 @@ function injectedDiffCheck(
         stepId: step.stepId,
         status: changes.length > 0 ? 'changed' : 'unchanged',
         ...(changes.length > 0 ? { details: changes.join(', ') } : {}),
+        diagnostics,
       };
     } catch {
+      console.debug('[Snapdoc] Diff check selector failed', baseDiagnostics);
       return {
         stepId: step.stepId,
         status: 'missing',
         details: 'Selector check failed',
+        diagnostics: baseDiagnostics,
       };
     }
   });
@@ -160,11 +216,14 @@ async function checkStepsOnUrl(
     stepId: step.id,
     selector: step.selector,
     originalText: step.elementMetadata.innerText,
+    originalTagName: step.elementMetadata.tagName,
     originalBoundingRect: {
       top: step.elementMetadata.boundingRect.top,
       left: step.elementMetadata.boundingRect.left,
       width: step.elementMetadata.boundingRect.width,
       height: step.elementMetadata.boundingRect.height,
+      pageTop: step.elementMetadata.boundingRect.pageTop,
+      pageLeft: step.elementMetadata.boundingRect.pageLeft,
     },
   }));
 
@@ -175,6 +234,7 @@ async function checkStepsOnUrl(
   });
 
   const outputs = (injectionResults[0]?.result ?? []) as DiffCheckOutput[];
+  console.debug('[Snapdoc] Diff outputs', { url, outputs });
   const missingCount = outputs.filter((result) => result.status === 'missing').length;
   const possibleLoginWall =
     steps.length > 1 && missingCount / steps.length > LOGIN_WALL_THRESHOLD;
@@ -184,6 +244,7 @@ async function checkStepsOnUrl(
       stepId: result.stepId,
       status: result.status,
       details: possibleLoginWall ? 'Page may require login' : result.details,
+      diagnostics: result.diagnostics,
     })),
     possibleLoginWall,
   };
