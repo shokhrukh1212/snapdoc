@@ -1,6 +1,11 @@
 import { createContext, useContext, type ReactNode } from 'react';
 
-export type View = 'library' | 'capture' | 'editor' | 'settings';
+export type View =
+  | 'library'
+  | 'capture'
+  | 'editor'
+  | 'settings'
+  | 'diff-results';
 
 export interface NavigationParams {
   projectId?: string;

@@ -38,6 +38,9 @@ export function createCaptureSession(activeTabId: number): CaptureSession {
     activeTabId,
     steps: [],
     startedAt: Date.now(),
+    recaptureMode: false,
+    recaptureProjectId: null,
+    recaptureStepId: null,
   };
 }
 

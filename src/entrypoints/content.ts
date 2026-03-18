@@ -1,5 +1,8 @@
 import { applyAnnotation, isAnnotationElement, removeAnnotation } from '../lib/annotation';
-import { extractElementMetadata } from '../lib/element-extractor';
+import {
+  extractElementMetadata,
+  resolveCaptureElement,
+} from '../lib/element-extractor';
 import { setupNavigationDetection } from '../lib/navigation-detector';
 import { generateSelector } from '../lib/selector-generator';
 import { buildShadowSelector, getShadowHostChain, resolveDeepTarget } from '../lib/shadow-dom';
@@ -67,8 +70,9 @@ export default defineContentScript({
         return;
       }
 
-      const selector = buildTargetSelector(target);
-      const elementMetadata = extractElementMetadata(target);
+      const captureElement = resolveCaptureElement(target);
+      const selector = buildTargetSelector(captureElement);
+      const elementMetadata = extractElementMetadata(captureElement);
 
       const step: CapturedStep = {
         id: crypto.randomUUID(),
@@ -90,7 +94,7 @@ export default defineContentScript({
       console.debug('[Snapdoc] Click captured', {
         selector,
         elementMetadata,
-        target,
+        target: captureElement,
       });
 
       void sendMessage({

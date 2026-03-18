@@ -95,6 +95,29 @@ export interface DiffCheckResultMessage {
   };
 }
 
+export interface StartRecaptureMessage {
+  type: 'START_RECAPTURE';
+  payload: {
+    projectId: string;
+    stepId: string;
+    tabId: number;
+  };
+}
+
+export interface StopRecaptureMessage {
+  type: 'STOP_RECAPTURE';
+}
+
+export interface RecaptureCompleteMessage {
+  type: 'RECAPTURE_COMPLETE';
+  payload: {
+    projectId: string;
+    stepId: string;
+    success: boolean;
+    error?: string;
+  };
+}
+
 export interface GenerateCaptionsMessage {
   type: 'GENERATE_CAPTIONS';
   payload: {
@@ -123,9 +146,12 @@ export type SnapdocMessage =
   | GenerateCaptionsMessage
   | InjectAnnotationMessage
   | NavigationDetectedMessage
+  | RecaptureCompleteMessage
   | RemoveAnnotationMessage
   | ScreenshotReadyMessage
+  | StartRecaptureMessage
   | StartCaptureMessage
+  | StopRecaptureMessage
   | StopCaptureMessage;
 
 export type MessageOfType<TType extends SnapdocMessage['type']> = Extract<

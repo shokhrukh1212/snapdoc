@@ -18,6 +18,7 @@ export default defineConfig({
       'sidePanel',
       'offscreen',
       'identity',
+      'scripting',
     ],
     action: {},
   },

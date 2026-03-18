@@ -5,6 +5,7 @@ import {
   type View,
 } from './context/NavigationContext';
 import { CapturePage } from './pages/CapturePage';
+import { DiffResultsPage } from './pages/DiffResultsPage';
 import { EditorPage } from './pages/EditorPage';
 import { ProjectLibraryPage } from './pages/ProjectLibraryPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -26,6 +27,8 @@ export function App() {
         return <CapturePage />;
       case 'editor':
         return <EditorPage />;
+      case 'diff-results':
+        return <DiffResultsPage />;
       case 'settings':
         return <SettingsPage />;
       default: {
