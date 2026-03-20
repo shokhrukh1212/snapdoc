@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { getProjectSourceDomain } from '../../../lib/project-metadata';
 import { getProject } from '../../../lib/storage';
 import type { CapturedStep, SnapdocProject } from '../../../types/step';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EmptyState } from '../components/EmptyState';
 import { ExportMenu } from '../components/ExportMenu';
 import { NavHeader } from '../components/NavHeader';
@@ -38,7 +40,7 @@ function isCaptionProgressPayload(
 
 export function EditorPage() {
   const { params, navigateTo } = useNavigation();
-  const { updateProject } = useProjects();
+  const { updateProject, renameProject } = useProjects();
   const { toast, showToast, dismissToast } = useToast();
   const [project, setProject] = useState<SnapdocProject | null>(null);
   const [loading, setLoading] = useState(true);
@@ -46,6 +48,10 @@ export function EditorPage() {
     'idle' | 'generating' | 'complete' | 'error'
   >('idle');
   const [captionError, setCaptionError] = useState<string | null>(null);
+  const [titleDraft, setTitleDraft] = useState('');
+  const [isEditingTitle, setIsEditingTitle] = useState(false);
+  const [showRegenerateConfirm, setShowRegenerateConfirm] = useState(false);
+  const [pendingStepDelete, setPendingStepDelete] = useState<CapturedStep | null>(null);
   const projectRef = useRef<SnapdocProject | null>(null);
   const pendingDeletionRef = useRef<PendingDeletion | null>(null);
 
@@ -62,6 +68,7 @@ export function EditorPage() {
     const loadedProject = await getProject(projectId);
     setProject(loadedProject);
     projectRef.current = loadedProject;
+    setTitleDraft(loadedProject?.name ?? '');
     setLoading(false);
   }, [projectId]);
 
@@ -111,9 +118,47 @@ export function EditorPage() {
   }, [updateProject]);
 
   async function persistProject(nextProject: SnapdocProject): Promise<void> {
-    setProject(nextProject);
-    projectRef.current = nextProject;
-    await updateProject(nextProject);
+    const editingProject = {
+      ...nextProject,
+      status: 'editing' as const,
+    };
+
+    setProject(editingProject);
+    projectRef.current = editingProject;
+    setTitleDraft(editingProject.name);
+    await updateProject(editingProject);
+  }
+
+  async function markProjectAsExported(): Promise<void> {
+    if (!projectRef.current) {
+      return;
+    }
+
+    const exportedProject = {
+      ...projectRef.current,
+      status: 'exported' as const,
+    };
+
+    setProject(exportedProject);
+    projectRef.current = exportedProject;
+    await updateProject(exportedProject);
+  }
+
+  async function persistTitle(): Promise<void> {
+    if (!projectId) {
+      return;
+    }
+
+    const trimmed = titleDraft.trim();
+    setIsEditingTitle(false);
+
+    if (!trimmed || !project || trimmed === project.name) {
+      setTitleDraft(project?.name ?? '');
+      return;
+    }
+
+    await renameProject(projectId, trimmed);
+    await loadProject();
   }
 
   async function handleCaptionEdit(
@@ -148,6 +193,20 @@ export function EditorPage() {
       ...projectRef.current,
       steps,
     });
+  }
+
+  function handleRequestDelete(stepId: string): void {
+    const currentProject = projectRef.current;
+    if (!currentProject) {
+      return;
+    }
+
+    const step = currentProject.steps.find((item) => item.id === stepId);
+    if (!step) {
+      return;
+    }
+
+    setPendingStepDelete(step);
   }
 
   function handleDelete(stepId: string): void {
@@ -233,6 +292,7 @@ export function EditorPage() {
       return;
     }
 
+    setShowRegenerateConfirm(false);
     setCaptionStatus('generating');
     setCaptionError(null);
     await browser.runtime.sendMessage({
@@ -240,6 +300,8 @@ export function EditorPage() {
       payload: { projectId },
     });
   }
+
+  const sourceDomain = project ? getProjectSourceDomain(project) : null;
 
   if (loading) {
     return (
@@ -273,7 +335,50 @@ export function EditorPage() {
   return (
     <div className="flex min-h-screen flex-col bg-gray-50">
       <NavHeader
-        title={project.name}
+        title={
+          <div className="min-w-0">
+            {isEditingTitle ? (
+              <input
+                value={titleDraft}
+                onChange={(event) => {
+                  setTitleDraft(event.target.value);
+                }}
+                onBlur={() => {
+                  void persistTitle();
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    void persistTitle();
+                  }
+
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    setIsEditingTitle(false);
+                    setTitleDraft(project.name);
+                  }
+                }}
+                autoFocus
+                className="w-full rounded-xl border border-gray-300 px-3 py-2 text-base font-semibold text-gray-900 outline-none transition focus:border-gray-900"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEditingTitle(true);
+                }}
+                className="min-w-0 text-left"
+              >
+                <div className="truncate">{project.name}</div>
+                {sourceDomain ? (
+                  <p className="truncate text-sm font-medium text-gray-500">
+                    {sourceDomain}
+                  </p>
+                ) : null}
+              </button>
+            )}
+          </div>
+        }
         showBack
         rightAction={
           <ExportMenu
@@ -283,12 +388,15 @@ export function EditorPage() {
                 message: isError ? `Export failed: ${message}` : message,
               });
             }}
+            onExportSuccess={() => {
+              void markProjectAsExported();
+            }}
           />
         }
       />
 
       <div className="flex-1 space-y-4 p-4">
-        <div className="rounded-3xl bg-white p-5 shadow-sm ring-1 ring-gray-200">
+        <div className="rounded-[32px] bg-white p-5 shadow-sm ring-1 ring-gray-200">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-semibold text-gray-900">
@@ -302,7 +410,7 @@ export function EditorPage() {
             <button
               type="button"
               onClick={() => {
-                void handleRegenerateCaptions();
+                setShowRegenerateConfirm(true);
               }}
               disabled={captionStatus === 'generating' || project.steps.length === 0}
               className="rounded-2xl border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:text-gray-400"
@@ -310,16 +418,21 @@ export function EditorPage() {
               {captionStatus === 'generating' ? 'Generating...' : 'Regenerate Captions'}
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                navigateTo('diff-results', { projectId: projectId ?? undefined });
-              }}
-              disabled={!projectId || project.steps.length === 0}
-              className="rounded-2xl border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:text-gray-400"
-            >
-              Check for Changes
-            </button>
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  navigateTo('diff-results', { projectId: projectId ?? undefined });
+                }}
+                disabled={!projectId || project.steps.length === 0}
+                className="rounded-2xl border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:text-gray-400"
+              >
+                Check for Changes
+              </button>
+              <p className="text-xs text-gray-500">
+                Snapdoc compares your saved steps against the current UI.
+              </p>
+            </div>
           </div>
 
           {captionError ? (
@@ -340,7 +453,7 @@ export function EditorPage() {
             onCaptionEdit={(stepId, newCaption) => {
               void handleCaptionEdit(stepId, newCaption);
             }}
-            onDelete={handleDelete}
+            onDelete={handleRequestDelete}
             onReorder={(steps) => {
               void handleReorder(steps);
             }}
@@ -349,6 +462,40 @@ export function EditorPage() {
       </div>
 
       {toast ? <Toast {...toast} onDismiss={dismissToast} /> : null}
+      <ConfirmDialog
+        open={pendingStepDelete !== null}
+        title="Delete this step?"
+        description={
+          pendingStepDelete
+            ? `Delete "${pendingStepDelete.userEditedCaption ?? pendingStepDelete.caption ?? 'this step'}" from the guide. You can still undo immediately after deleting.`
+            : ''
+        }
+        confirmLabel="Delete step"
+        tone="danger"
+        onCancel={() => {
+          setPendingStepDelete(null);
+        }}
+        onConfirm={() => {
+          if (!pendingStepDelete) {
+            return;
+          }
+
+          handleDelete(pendingStepDelete.id);
+          setPendingStepDelete(null);
+        }}
+      />
+      <ConfirmDialog
+        open={showRegenerateConfirm}
+        title="Replace existing captions?"
+        description="Regenerating captions will overwrite the current generated text. Manual edits should be reviewed afterward."
+        confirmLabel="Regenerate captions"
+        onCancel={() => {
+          setShowRegenerateConfirm(false);
+        }}
+        onConfirm={() => {
+          void handleRegenerateCaptions();
+        }}
+      />
     </div>
   );
 }

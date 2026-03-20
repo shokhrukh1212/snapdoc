@@ -56,7 +56,7 @@ async function cropImage(
     cropRegion.height,
   );
 
-  return canvas.toDataURL('image/jpeg', 0.85);
+  return canvas.toDataURL('image/jpeg', 0.8);
 }
 
 chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {

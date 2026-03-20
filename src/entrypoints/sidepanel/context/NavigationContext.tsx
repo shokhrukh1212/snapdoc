@@ -12,7 +12,9 @@ export interface NavigationParams {
 }
 
 export interface NavigationContextValue {
+  canGoBack: boolean;
   currentView: View;
+  goBack: () => void;
   params: NavigationParams;
   navigateTo: (view: View, params?: NavigationParams) => void;
 }

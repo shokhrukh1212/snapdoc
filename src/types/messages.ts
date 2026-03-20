@@ -27,6 +27,10 @@ export interface StopCaptureMessage {
   type: 'STOP_CAPTURE';
 }
 
+export interface OpenLibraryInSidePanelMessage {
+  type: 'OPEN_LIBRARY_IN_SIDE_PANEL';
+}
+
 export interface CaptureStatusMessage {
   type: 'CAPTURE_STATUS';
   payload: {
@@ -146,6 +150,7 @@ export type SnapdocMessage =
   | GenerateCaptionsMessage
   | InjectAnnotationMessage
   | NavigationDetectedMessage
+  | OpenLibraryInSidePanelMessage
   | RecaptureCompleteMessage
   | RemoveAnnotationMessage
   | ScreenshotReadyMessage

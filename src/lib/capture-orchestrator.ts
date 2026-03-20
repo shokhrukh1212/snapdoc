@@ -1,4 +1,5 @@
 import type { SnapdocProject } from '../types/step';
+import { buildProjectNameFromStep } from './project-metadata';
 import type { CaptureSession } from './storage';
 
 type SessionStatus = CaptureSession['status'];
@@ -70,10 +71,13 @@ export function appendStepToSession(
 
 export function createProjectFromSession(session: CaptureSession): SnapdocProject {
   const createdAt = session.startedAt ?? Date.now();
+  const { name, sourceDomain } = buildProjectNameFromStep(session.steps[0]);
 
   return {
     id: crypto.randomUUID(),
-    name: `Guide ${new Date(createdAt).toISOString()}`,
+    name,
+    nameSource: 'auto',
+    sourceDomain,
     createdAt,
     updatedAt: Date.now(),
     steps: session.steps,

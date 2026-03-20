@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react';
 import {
   closestCenter,
   DndContext,
@@ -16,6 +17,7 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import type { CapturedStep } from '../../../types/step';
+import { ScreenshotLightbox } from './ScreenshotLightbox';
 import { StepCard } from './StepCard';
 
 interface StepListProps {
@@ -30,6 +32,7 @@ interface SortableStepCardProps {
   stepNumber: number;
   onCaptionEdit: (stepId: string, newCaption: string) => void;
   onDelete: (stepId: string) => void;
+  onPreview: (stepId: string) => void;
 }
 
 function SortableStepCard({
@@ -37,6 +40,7 @@ function SortableStepCard({
   stepNumber,
   onCaptionEdit,
   onDelete,
+  onPreview,
 }: SortableStepCardProps) {
   const {
     attributes,
@@ -63,6 +67,7 @@ function SortableStepCard({
         stepNumber={stepNumber}
         onCaptionEdit={onCaptionEdit}
         onDelete={onDelete}
+        onPreview={onPreview}
         isDragging={isDragging}
       />
     </div>
@@ -75,6 +80,7 @@ export function StepList({
   onDelete,
   onReorder,
 }: StepListProps) {
+  const [lightboxStepId, setLightboxStepId] = useState<string | null>(null);
   const sensors = useSensors(
     useSensor(PointerSensor, {
       activationConstraint: {
@@ -84,6 +90,10 @@ export function StepList({
     useSensor(KeyboardSensor, {
       coordinateGetter: sortableKeyboardCoordinates,
     }),
+  );
+  const lightboxIndex = useMemo(
+    () => steps.findIndex((step) => step.id === lightboxStepId),
+    [lightboxStepId, steps],
   );
 
   function handleDragEnd(event: DragEndEvent) {
@@ -120,16 +130,30 @@ export function StepList({
       >
         <div className="space-y-4">
           {steps.map((step, index) => (
-            <SortableStepCard
-              key={step.id}
-              step={step}
-              stepNumber={index + 1}
-              onCaptionEdit={onCaptionEdit}
-              onDelete={onDelete}
-            />
+            <div key={step.id} className={steps.length > 10 ? '[content-visibility:auto] [contain-intrinsic-size:420px]' : undefined}>
+              <SortableStepCard
+                step={step}
+                stepNumber={index + 1}
+                onCaptionEdit={onCaptionEdit}
+                onDelete={onDelete}
+                onPreview={setLightboxStepId}
+              />
+            </div>
           ))}
         </div>
       </SortableContext>
+
+      <ScreenshotLightbox
+        open={lightboxIndex >= 0}
+        steps={steps}
+        currentIndex={Math.max(lightboxIndex, 0)}
+        onClose={() => {
+          setLightboxStepId(null);
+        }}
+        onNavigate={(nextIndex) => {
+          setLightboxStepId(steps[nextIndex]?.id ?? null);
+        }}
+      />
     </DndContext>
   );
 }

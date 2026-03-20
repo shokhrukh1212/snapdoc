@@ -17,12 +17,30 @@ const CLAUDE_MODELS = [
 const MAX_TOKENS = 1024;
 const MAX_RETRIES = 2;
 const INITIAL_RETRY_DELAY_MS = 1000;
+const MAX_VALIDATION_ATTEMPTS = 2;
+const MAX_CAPTION_WORDS = 12;
+const WEAK_VERBS = ['observe', 'explore', 'notice'];
+const APPROVED_VERBS = [
+  'click',
+  'select',
+  'open',
+  'navigate',
+  'enter',
+  'type',
+  'check',
+  'uncheck',
+  'choose',
+  'toggle',
+  'upload',
+  'search',
+];
 
 function toStepPromptData(step: CapturedStep): StepPromptData {
   return {
     index: step.index,
     url: step.url,
     pageTitle: step.pageTitle,
+    stepType: step.stepType,
     tagName: step.elementMetadata.tagName,
     innerText: step.elementMetadata.innerText,
     ariaLabel: step.elementMetadata.ariaLabel,
@@ -33,22 +51,23 @@ function toStepPromptData(step: CapturedStep): StepPromptData {
 }
 
 function buildSystemMessage(): string {
-  return `You are a technical writing assistant that generates concise, human-readable captions for UI interaction steps in a software tutorial.
+  return `You write short software tutorial steps.
 
-Each caption must follow this format:
-"Step N: [Verb] the [element description] [location context]"
+Each caption must be a direct instruction.
 
 Rules:
-- Start each caption with "Step N:" where N is the step number (1-indexed).
-- Use precise action verbs: "Click", "Select", "Open", "Navigate to", "Expand", "Toggle", "Enter text in", "Check", "Uncheck".
-- Reference the element by its visible text, label, or aria-label - never by CSS selectors or tag names.
-- Include brief location context when helpful (e.g., "in the navigation bar", "in the Settings panel").
-- Keep each caption to one sentence, under 15 words after "Step N:".
-- If an element has no visible text or label, describe it by its function based on context.
-- Do not use generic phrases like "click here" or "the button".
+- Start with a strong imperative verb.
+- Allowed verbs include Click, Select, Open, Navigate to, Enter, Type, Check, Uncheck, Toggle, Search, Upload.
+- Never use weak verbs like Observe, Explore, Notice.
+- Return only the instruction text. Do not include "Step N:" prefixes or numbering.
+- Keep each caption to 12 words or fewer.
+- Use the element label, visible text, placeholder, or page context.
+- Never mention CSS selectors, IDs, test fixtures, implementation names, or debugging labels.
+- If the action is text entry, use Enter or Type.
+- If the action opens a new page or destination, use Open or Navigate to.
 
 Respond with ONLY valid JSON in this exact format:
-{"captions": ["Step 1: ...", "Step 2: ...", ...]}
+{"captions": ["Click Save", "Enter your email address", ...]}
 
 No markdown, no explanation, no code fences - just the JSON object.`;
 }
@@ -57,6 +76,7 @@ function buildUserMessage(stepsData: StepPromptData[]): string {
   const stepDescriptions = stepsData.map((step) => {
     const parts: string[] = [
       `Step ${step.index + 1}:`,
+      `  Step type: ${step.stepType}`,
       `  URL: ${step.url}`,
       `  Page title: ${step.pageTitle}`,
       `  Element: <${step.tagName}>`,
@@ -251,37 +271,149 @@ async function callClaudeApi(
   throw lastError ?? new Error('Caption generation failed after trying all supported models');
 }
 
-export function generateFallbackCaptions(steps: CapturedStep[]): string[] {
-  return steps.map((step) => {
-    const stepNumber = step.index + 1;
-    const meta = step.elementMetadata;
+function normalizeWhitespace(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
 
-    let elementDescription: string;
+function stripStepPrefix(value: string): string {
+  return value
+    .replace(/^step\s*\d+\s*:\s*/i, '')
+    .replace(/^\d+[\).\s:-]+/, '')
+    .trim();
+}
 
-    if (meta.ariaLabel) {
-      elementDescription = `"${meta.ariaLabel}"`;
-    } else if (meta.innerText && meta.innerText.length > 0) {
-      const truncated = meta.innerText.length > 30
-        ? `${meta.innerText.slice(0, 30)}...`
-        : meta.innerText;
-      elementDescription = `"${truncated}"`;
-    } else if (meta.placeholder) {
-      elementDescription = `the "${meta.placeholder}" field`;
-    } else {
-      const tagDescriptions: Record<string, string> = {
-        button: 'button',
-        a: 'link',
-        input: 'input field',
-        select: 'dropdown',
-        textarea: 'text area',
-        img: 'image',
-        svg: 'icon',
-      };
-      elementDescription = `the ${tagDescriptions[meta.tagName] ?? meta.tagName} element`;
+function containsUiNoise(value: string): boolean {
+  return (
+    /data-testid|fixture|test fixture|selector|aria-|#|^\[|:r|\bid\b|class=|nth-child/i.test(
+      value,
+    ) ||
+    /[A-Za-z0-9_-]{18,}/.test(value)
+  );
+}
+
+function startsWithWeakVerb(value: string): boolean {
+  const firstWord = value.split(/\s+/)[0]?.toLowerCase() ?? '';
+  return WEAK_VERBS.includes(firstWord);
+}
+
+function startsWithApprovedVerb(value: string): boolean {
+  const firstWord = value.split(/\s+/)[0]?.toLowerCase() ?? '';
+  return APPROVED_VERBS.some((verb) => firstWord === verb || value.toLowerCase().startsWith(`${verb} `));
+}
+
+function countWords(value: string): number {
+  return value.split(/\s+/).filter(Boolean).length;
+}
+
+function getPreferredVerb(step: CapturedStep): string {
+  switch (step.stepType) {
+    case 'input':
+      return step.elementMetadata.placeholder ? 'Enter' : 'Type';
+    case 'navigate':
+      return 'Open';
+    case 'click':
+    default:
+      return 'Click';
+  }
+}
+
+function getElementDescription(step: CapturedStep): string {
+  const meta = step.elementMetadata;
+  const primaryText = normalizeWhitespace(
+    meta.ariaLabel ?? meta.innerText ?? meta.placeholder ?? '',
+  );
+
+  if (primaryText) {
+    if (step.stepType === 'input') {
+      return primaryText.length > 36 ? `${primaryText.slice(0, 36)}...` : primaryText;
     }
 
-    return `Step ${stepNumber}: Click ${elementDescription}`;
+    return primaryText.length > 42 ? `${primaryText.slice(0, 42)}...` : primaryText;
+  }
+
+  const tagDescriptions: Record<string, string> = {
+    button: 'button',
+    a: 'link',
+    input: 'field',
+    select: 'dropdown',
+    textarea: 'text area',
+    img: 'image',
+    svg: 'icon',
+  };
+
+  return `the ${tagDescriptions[meta.tagName] ?? meta.tagName}`;
+}
+
+function buildDeterministicCaption(step: CapturedStep): string {
+  const verb = getPreferredVerb(step);
+  const description = getElementDescription(step);
+  const parentContext = normalizeWhitespace(
+    step.elementMetadata.parentContext?.ariaLabel ??
+      step.elementMetadata.parentContext?.textSnippet ??
+      '',
+  );
+
+  if (step.stepType === 'input') {
+    return parentContext
+      ? `${verb} ${description} in ${parentContext}`
+      : `${verb} ${description}`;
+  }
+
+  return parentContext
+    ? `${verb} ${description} in ${parentContext}`
+    : `${verb} ${description}`;
+}
+
+function normalizeCaption(caption: string): string {
+  return normalizeWhitespace(stripStepPrefix(caption))
+    .replace(/[“”]/g, '"')
+    .replace(/\s+([,.!?:;])/g, '$1');
+}
+
+function isValidCaption(caption: string): boolean {
+  if (!caption) {
+    return false;
+  }
+
+  if (countWords(caption) > MAX_CAPTION_WORDS) {
+    return false;
+  }
+
+  if (containsUiNoise(caption)) {
+    return false;
+  }
+
+  if (startsWithWeakVerb(caption) || !startsWithApprovedVerb(caption)) {
+    return false;
+  }
+
+  return true;
+}
+
+function normalizeCaptions(
+  captions: string[],
+  steps: CapturedStep[],
+): { captions: string[]; valid: boolean } {
+  const normalizedCaptions = steps.map((step, index) => {
+    const candidate = normalizeCaption(captions[index] ?? '');
+    return isValidCaption(candidate)
+      ? candidate
+      : buildDeterministicCaption(step);
   });
+
+  const valid = steps.every((step, index) =>
+    isValidCaption(normalizeCaption(captions[index] ?? '')) ||
+    normalizedCaptions[index] === buildDeterministicCaption(step),
+  );
+
+  return {
+    captions: normalizedCaptions,
+    valid,
+  };
+}
+
+export function generateFallbackCaptions(steps: CapturedStep[]): string[] {
+  return steps.map((step) => buildDeterministicCaption(step));
 }
 
 export async function generateCaptions(
@@ -298,18 +430,22 @@ export async function generateCaptions(
   }
 
   try {
-    const response = await callClaudeApi(apiKey, steps);
+    for (let attempt = 0; attempt <= MAX_VALIDATION_ATTEMPTS; attempt += 1) {
+      const response = await callClaudeApi(apiKey, steps);
+      const normalized = normalizeCaptions(response.captions, steps);
 
-    if (response.captions.length !== steps.length) {
-      console.warn(
-        `[Snapdoc] AI returned ${response.captions.length} captions for ${steps.length} steps`,
-      );
-      const fallbacks = generateFallbackCaptions(steps);
-      const captions = steps.map((_, index) => response.captions[index] ?? fallbacks[index]);
-      return { captions, source: 'ai' };
+      if (response.captions.length === steps.length && normalized.valid) {
+        return { captions: normalized.captions, source: 'ai' };
+      }
+
+      if (attempt === MAX_VALIDATION_ATTEMPTS) {
+        return {
+          captions: normalized.captions,
+          source: 'fallback',
+          error: 'AI captions did not meet quality rules. Snapdoc used deterministic captions instead.',
+        };
+      }
     }
-
-    return { captions: response.captions, source: 'ai' };
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : 'Caption generation failed';
     console.error('[Snapdoc] AI caption generation failed, using fallback', errorMessage);

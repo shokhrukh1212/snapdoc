@@ -6,6 +6,7 @@ import {
   projectIndexItem,
   saveProject,
 } from '../../../lib/storage';
+import { renameProject as applyProjectRename } from '../../../lib/project-metadata';
 import type { SnapdocProject } from '../../../types/step';
 
 export function useProjects() {
@@ -23,8 +24,29 @@ export function useProjects() {
     const unwatch = projectIndexItem.watch(() => {
       void refreshProjects();
     });
+    const handleStorageChange = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      areaName: string,
+    ): void => {
+      if (areaName !== 'local') {
+        return;
+      }
 
-    return unwatch;
+      if (
+        Object.keys(changes).some((key) =>
+          key === 'local:projectIndex' || key.startsWith('local:project:'),
+        )
+      ) {
+        void refreshProjects();
+      }
+    };
+
+    browser.storage.onChanged.addListener(handleStorageChange);
+
+    return () => {
+      unwatch();
+      browser.storage.onChanged.removeListener(handleStorageChange);
+    };
   }, [refreshProjects]);
 
   const openProject = useCallback(async (id: string) => {
@@ -55,8 +77,8 @@ export function useProjects() {
       }
 
       await saveProject({
-        ...project,
-        name,
+        ...applyProjectRename(project, name),
+        status: 'editing',
         updatedAt: Date.now(),
       });
       await refreshProjects();

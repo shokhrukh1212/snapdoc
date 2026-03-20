@@ -1,6 +1,10 @@
-import type { ContentScriptContext } from 'wxt/client';
-
 type NavigationCallback = (url: string, title: string) => void;
+type EventRegistrar = (
+  target: EventTarget,
+  type: string,
+  listener: EventListenerOrEventListenerObject,
+  options?: AddEventListenerOptions | boolean,
+) => void;
 
 interface LocationChangeEventDetail {
   newUrl: URL;
@@ -24,7 +28,7 @@ function snapshotChildren(element: HTMLElement): Element[] {
 }
 
 export function setupNavigationDetection(
-  ctx: ContentScriptContext,
+  addEventListener: EventRegistrar,
   onNavigate: NavigationCallback,
 ): () => void {
   let lastReportedUrl = window.location.href;
@@ -51,8 +55,8 @@ export function setupNavigationDetection(
   };
 
   window.addEventListener('wxt:locationchange', handleLocationChange as EventListener);
-  ctx.addEventListener(window, 'popstate', handleNativeNavigation);
-  ctx.addEventListener(window, 'hashchange', handleNativeNavigation);
+  addEventListener(window, 'popstate', handleNativeNavigation);
+  addEventListener(window, 'hashchange', handleNativeNavigation);
 
   const mainContent = findMainContentElement();
   let previousChildren = snapshotChildren(mainContent);

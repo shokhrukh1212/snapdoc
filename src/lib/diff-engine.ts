@@ -138,7 +138,7 @@ function injectedDiffCheck(
         return {
           stepId: step.stepId,
           status: 'missing',
-          details: 'Element not found',
+          details: 'Element no longer found',
           diagnostics: baseDiagnostics,
         };
       }
@@ -165,7 +165,7 @@ function injectedDiffCheck(
         return {
           stepId: step.stepId,
           status: 'missing',
-          details: `Matched ${matchedTagName} instead of ${step.originalTagName}`,
+          details: `Element changed from ${step.originalTagName} to ${matchedTagName}`,
           diagnostics,
         };
       }
@@ -174,7 +174,9 @@ function injectedDiffCheck(
       const originalText = normalizeText(step.originalText) ?? '';
 
       if (currentText !== originalText) {
-        changes.push('Text changed');
+        changes.push(
+          `Text changed: ${originalText || 'empty'} -> ${currentText || 'empty'}`,
+        );
       }
 
       const originalPageTop =
@@ -182,7 +184,9 @@ function injectedDiffCheck(
       const topDelta = Math.abs(currentPageTop - originalPageTop);
 
       if (topDelta > positionThreshold) {
-        changes.push('Position changed');
+        changes.push(
+          `Moved from (${Math.round(step.originalBoundingRect.left)}, ${Math.round(originalPageTop)}) to (${Math.round(currentPageLeft)}, ${Math.round(currentPageTop)})`,
+        );
       }
 
       return {
@@ -253,6 +257,9 @@ async function checkStepsOnUrl(
 export async function checkForChanges(
   project: SnapdocProject,
   onProgress?: (checkedUrls: number, totalUrls: number) => void,
+  options?: {
+    allowedOrigins?: Set<string>;
+  },
 ): Promise<DiffCheckResult> {
   const urlGroups = groupStepsByUrl(project.steps);
   const totalUrls = urlGroups.size;
@@ -260,6 +267,7 @@ export async function checkForChanges(
 
   const allResults: DiffStepResult[] = [];
   const loginWarnings: string[] = [];
+  const permissionWarnings: string[] = [];
 
   const tab = await chrome.tabs.create({
     url: 'about:blank',
@@ -272,6 +280,22 @@ export async function checkForChanges(
 
   try {
     for (const [url, steps] of urlGroups) {
+      const origin = new URL(url).origin;
+
+      if (options?.allowedOrigins && !options.allowedOrigins.has(origin)) {
+        allResults.push(
+          ...steps.map((step) => ({
+            stepId: step.id,
+            status: 'permission-required' as const,
+            details: `Access to ${new URL(url).hostname} was not granted.`,
+          })),
+        );
+        permissionWarnings.push(origin);
+        checkedUrls += 1;
+        onProgress?.(checkedUrls, totalUrls);
+        continue;
+      }
+
       const { results, possibleLoginWall } = await checkStepsOnUrl(tab.id, url, steps);
 
       allResults.push(...results);
@@ -292,5 +316,6 @@ export async function checkForChanges(
     checkedAt: Date.now(),
     results: allResults,
     loginWarnings,
+    permissionWarnings,
   };
 }
