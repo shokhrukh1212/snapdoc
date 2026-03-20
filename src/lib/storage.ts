@@ -1,4 +1,5 @@
 import type { CapturedStep, SnapdocProject } from '../types/step';
+import { normalizeProject } from './project-metadata';
 
 export interface CaptureSession {
   status: 'idle' | 'capturing' | 'processing' | 'editing' | 'error';
@@ -34,6 +35,29 @@ export const projectIndexItem = storage.defineItem<string[]>(
   },
 );
 
+async function listProjectsForNaming(): Promise<
+  Array<Pick<SnapdocProject, 'id' | 'name'>>
+> {
+  const projectIndex = await projectIndexItem.getValue();
+  const projects = await Promise.all(
+    projectIndex.map(async (id) => {
+      const project = await storage.getItem<SnapdocProject>(`local:project:${id}`);
+      if (!project) {
+        return null;
+      }
+
+      return {
+        id: project.id,
+        name: project.name,
+      };
+    }),
+  );
+
+  return projects.filter(
+    (project): project is Pick<SnapdocProject, 'id' | 'name'> => project !== null,
+  );
+}
+
 export async function getActiveSession(): Promise<CaptureSession> {
   const session = await captureSessionItem.getValue();
 
@@ -52,16 +76,31 @@ export async function clearActiveSession(): Promise<void> {
 }
 
 export async function saveProject(project: SnapdocProject): Promise<void> {
-  await storage.setItem(`local:project:${project.id}`, project);
+  const existingProjects = await listProjectsForNaming();
+  const normalizedProject = normalizeProject(project, existingProjects).project;
+  await storage.setItem(`local:project:${normalizedProject.id}`, normalizedProject);
 
   const projectIndex = await projectIndexItem.getValue();
-  if (!projectIndex.includes(project.id)) {
-    await projectIndexItem.setValue([...projectIndex, project.id]);
+  if (!projectIndex.includes(normalizedProject.id)) {
+    await projectIndexItem.setValue([...projectIndex, normalizedProject.id]);
   }
 }
 
 export async function getProject(id: string): Promise<SnapdocProject | null> {
-  return storage.getItem<SnapdocProject>(`local:project:${id}`);
+  const project = await storage.getItem<SnapdocProject>(`local:project:${id}`);
+
+  if (!project) {
+    return null;
+  }
+
+  const existingProjects = await listProjectsForNaming();
+  const normalized = normalizeProject(project, existingProjects);
+
+  if (normalized.changed) {
+    await storage.setItem(`local:project:${id}`, normalized.project);
+  }
+
+  return normalized.project;
 }
 
 export async function listProjects(): Promise<SnapdocProject[]> {

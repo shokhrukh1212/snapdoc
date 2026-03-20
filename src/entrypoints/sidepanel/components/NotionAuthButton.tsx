@@ -17,7 +17,7 @@ export function NotionAuthButton() {
       return `Connected to: ${authState.workspaceName}`;
     }
 
-    return 'Connect your Notion workspace to export guides as text-only Notion pages.';
+    return 'Connect your Notion workspace to export screenshot-rich guides.';
   }, [authState]);
 
   async function handleConnect(): Promise<void> {

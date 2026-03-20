@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   NavigationProvider,
   type NavigationParams,
@@ -10,6 +10,16 @@ import { EditorPage } from './pages/EditorPage';
 import { ProjectLibraryPage } from './pages/ProjectLibraryPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import type { SnapdocMessage } from '../../types/messages';
+
+function isSnapdocMessage(value: unknown): value is SnapdocMessage {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'type' in value &&
+    typeof value.type === 'string'
+  );
+}
 
 export function App() {
   const [currentView, setCurrentView] = useState<View>('library');
@@ -18,6 +28,28 @@ export function App() {
   const navigateTo = useCallback((view: View, nextParams?: NavigationParams) => {
     setCurrentView(view);
     setParams(nextParams ?? {});
+  }, []);
+  const goBack = useCallback(() => {
+    setCurrentView('library');
+    setParams({});
+  }, []);
+
+  useEffect(() => {
+    const handleMessage = (message: unknown): void => {
+      if (!isSnapdocMessage(message)) {
+        return;
+      }
+
+      if (message.type === 'OPEN_LIBRARY_IN_SIDE_PANEL') {
+        setCurrentView('library');
+        setParams({});
+      }
+    };
+
+    browser.runtime.onMessage.addListener(handleMessage);
+    return () => {
+      browser.runtime.onMessage.removeListener(handleMessage);
+    };
   }, []);
 
   function renderCurrentView() {
@@ -41,7 +73,15 @@ export function App() {
 
   return (
     <ErrorBoundary>
-      <NavigationProvider value={{ currentView, params, navigateTo }}>
+      <NavigationProvider
+        value={{
+          canGoBack: true,
+          currentView,
+          goBack,
+          params,
+          navigateTo,
+        }}
+      >
         <div className="flex min-h-screen flex-col bg-gray-50 text-gray-900">
           {renderCurrentView()}
         </div>

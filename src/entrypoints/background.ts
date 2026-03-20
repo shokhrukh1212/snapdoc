@@ -18,6 +18,10 @@ import {
   generateCaptions,
   generateFallbackCaptions,
 } from '../lib/ai-caption';
+import { openEditorTab } from '../lib/editor-url';
+import {
+  hasOriginPermission,
+} from '../lib/site-permissions';
 import type {
   MessageOfType,
   SnapdocMessage,
@@ -29,6 +33,10 @@ const ANNOTATION_TIMEOUT_MS = 3000;
 const ANNOTATION_REMOVE_TIMEOUT_MS = 1000;
 const ANNOTATION_PAINT_DELAY_MS = 50;
 const CROP_PADDING = 40;
+const CAPTURE_BADGE_COLOR = '#dc2626';
+const CAPTURE_BADGE_TEXT = 'REC';
+const DEFAULT_ACTION_TITLE = 'Snapdoc';
+const ACTIVE_CAPTURE_ACTION_TITLE = 'Snapdoc is capturing your workflow';
 
 function isCapturableTab(
   tab: chrome.tabs.Tab | undefined,
@@ -38,6 +46,13 @@ function isCapturableTab(
   }
 
   return isCapturableUrl(tab.url);
+}
+
+async function ensureCaptureScriptInjected(tabId: number): Promise<void> {
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    files: ['page-script.js'],
+  });
 }
 
 function isSnapdocMessage(value: unknown): value is SnapdocMessage {
@@ -65,6 +80,31 @@ function delay(timeoutMs: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, timeoutMs);
   });
+}
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'message' in error &&
+    typeof (error as { message?: unknown }).message === 'string'
+  ) {
+    return (error as { message: string }).message;
+  }
+
+  if (typeof error === 'string' && error) {
+    return error;
+  }
+
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return fallback;
+  }
 }
 
 function isMissingReceiverError(error: unknown): boolean {
@@ -100,6 +140,62 @@ async function notifyCaptureStatus(
       ...(projectId ? { projectId } : {}),
     },
   });
+}
+
+async function ensureOriginPermission(
+  tab: chrome.tabs.Tab & { id: number; windowId: number },
+): Promise<void> {
+  const origin = new URL(tab.url ?? '').origin;
+
+  if (!(await hasOriginPermission(origin))) {
+    throw new Error(
+      `Snapdoc needs access to ${new URL(origin).hostname} before it can capture this site.`,
+    );
+  }
+}
+
+async function syncCaptureBadge(): Promise<void> {
+  const session = await getActiveSession();
+  const isActive =
+    session.status === 'capturing' || session.status === 'processing';
+  const allTabs = await chrome.tabs.query({});
+
+  await chrome.action.setBadgeBackgroundColor({
+    color: CAPTURE_BADGE_COLOR,
+  });
+  await chrome.action.setBadgeText({
+    text: isActive ? CAPTURE_BADGE_TEXT : '',
+  });
+  await chrome.action.setTitle({
+    title: isActive ? ACTIVE_CAPTURE_ACTION_TITLE : DEFAULT_ACTION_TITLE,
+  });
+
+  await Promise.all(
+    allTabs
+      .filter((tab): tab is chrome.tabs.Tab & { id: number } => typeof tab.id === 'number')
+      .map((tab) =>
+        Promise.all([
+          chrome.action.setBadgeText({
+            tabId: tab.id,
+            text: isActive && tab.id === session.activeTabId ? CAPTURE_BADGE_TEXT : '',
+          }),
+          chrome.action.setTitle({
+            tabId: tab.id,
+            title:
+              isActive && tab.id === session.activeTabId
+                ? ACTIVE_CAPTURE_ACTION_TITLE
+                : DEFAULT_ACTION_TITLE,
+          }),
+        ]),
+      ),
+  );
+
+  if (isActive && session.activeTabId !== null) {
+    await chrome.action.setBadgeBackgroundColor({
+      tabId: session.activeTabId,
+      color: CAPTURE_BADGE_COLOR,
+    });
+  }
 }
 
 export default defineBackground(() => {
@@ -179,6 +275,7 @@ export default defineBackground(() => {
       return;
     }
 
+    await ensureCaptureScriptInjected(tabId);
     await sendToTab(tabId, {
       type: 'START_CAPTURE',
     });
@@ -291,6 +388,7 @@ export default defineBackground(() => {
 
       await saveProject({
         ...project,
+        status: 'editing',
         steps: updatedSteps,
         updatedAt: Date.now(),
       });
@@ -383,18 +481,19 @@ export default defineBackground(() => {
         quality: 85,
       });
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Failed to capture screenshot';
+      const message = getErrorMessage(error, 'Failed to capture screenshot');
 
       console.error('[Snapdoc] Step processing failed', {
         stepId: step.id,
         error,
+        message,
       });
 
       const session = await getActiveSession();
       await saveActiveSession(
         transitionCaptureSession(session, 'error'),
       );
+      await syncCaptureBadge();
       await notifyCaptureStatus('error', message);
       return;
     } finally {
@@ -427,7 +526,7 @@ export default defineBackground(() => {
       const completedStep: CapturedStep = {
         ...step,
         annotationApplied,
-        screenshotDataUrl,
+        screenshotDataUrl: croppedScreenshotDataUrl ? null : screenshotDataUrl,
         croppedScreenshotDataUrl,
       };
 
@@ -438,11 +537,11 @@ export default defineBackground(() => {
         await saveActiveSession(
           transitionCaptureSession(session, 'capturing'),
         );
+        await syncCaptureBadge();
         await notifyCaptureStatus('capturing');
       }
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Failed to finalize captured step';
+      const message = getErrorMessage(error, 'Failed to finalize captured step');
 
       console.error('[Snapdoc] Failed to finalize captured step', {
         stepId: step.id,
@@ -453,6 +552,7 @@ export default defineBackground(() => {
       await saveActiveSession(
         transitionCaptureSession(session, 'error'),
       );
+      await syncCaptureBadge();
       await notifyCaptureStatus('error', message);
     }
   }
@@ -466,8 +566,11 @@ export default defineBackground(() => {
       }
 
       const activeTab = resolvedCaptureTab.tab;
+      await ensureOriginPermission(activeTab);
 
       await saveActiveSession(createCaptureSession(activeTab.id));
+      await syncCaptureBadge();
+      await ensureCaptureScriptInjected(activeTab.id);
 
       const started = await sendToTab(activeTab.id, {
         type: 'START_CAPTURE',
@@ -479,11 +582,11 @@ export default defineBackground(() => {
 
       await notifyCaptureStatus('capturing');
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Failed to start capture';
+      const message = getErrorMessage(error, 'Failed to start capture');
 
       console.error('[Snapdoc] Failed to start capture', error);
       await clearActiveSession();
+      await syncCaptureBadge();
       await notifyCaptureStatus('error', message);
     }
   }
@@ -494,6 +597,13 @@ export default defineBackground(() => {
     tabId: number,
   ): Promise<void> {
     try {
+      const tab = await chrome.tabs.get(tabId);
+      if (!isCapturableTab(tab)) {
+        throw new Error('Open the target website before starting re-capture.');
+      }
+
+      await ensureOriginPermission(tab);
+
       await saveActiveSession({
         ...DEFAULT_CAPTURE_SESSION,
         status: 'capturing',
@@ -503,6 +613,8 @@ export default defineBackground(() => {
         recaptureProjectId: projectId,
         recaptureStepId: stepId,
       });
+      await syncCaptureBadge();
+      await ensureCaptureScriptInjected(tabId);
 
       const started = await sendToTab(tabId, {
         type: 'START_CAPTURE',
@@ -514,11 +626,11 @@ export default defineBackground(() => {
 
       await notifyCaptureStatus('capturing');
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Failed to start re-capture';
+      const message = getErrorMessage(error, 'Failed to start re-capture');
 
       console.error('[Snapdoc] Failed to start re-capture', error);
       await clearActiveSession();
+      await syncCaptureBadge();
       await notifyRuntime({
         type: 'RECAPTURE_COMPLETE',
         payload: {
@@ -579,6 +691,7 @@ export default defineBackground(() => {
 
       await saveProject({
         ...project,
+        status: 'editing',
         steps: updatedSteps,
         updatedAt: Date.now(),
       });
@@ -590,6 +703,7 @@ export default defineBackground(() => {
       }
 
       await clearActiveSession();
+      await syncCaptureBadge();
       await notifyCaptureStatus('idle');
       await notifyRuntime({
         type: 'RECAPTURE_COMPLETE',
@@ -600,8 +714,7 @@ export default defineBackground(() => {
         },
       });
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Re-capture failed';
+      const message = getErrorMessage(error, 'Re-capture failed');
 
       console.error('[Snapdoc] Re-capture completion failed', error);
 
@@ -612,6 +725,7 @@ export default defineBackground(() => {
       }
 
       await clearActiveSession();
+      await syncCaptureBadge();
       await notifyCaptureStatus('idle');
       await notifyRuntime({
         type: 'RECAPTURE_COMPLETE',
@@ -635,6 +749,7 @@ export default defineBackground(() => {
     }
 
     await clearActiveSession();
+    await syncCaptureBadge();
     await notifyCaptureStatus('idle');
   }
 
@@ -655,14 +770,12 @@ export default defineBackground(() => {
       projectId = project.id;
     }
 
-    await saveActiveSession({
-      ...session,
-      status: 'idle',
-      activeTabId: null,
-    });
+    await clearActiveSession();
+    await syncCaptureBadge();
     await notifyCaptureStatus('idle', undefined, projectId ?? undefined);
 
     if (projectId) {
+      void openEditorTab(projectId);
       void generateAndApplyCaptions(projectId);
     }
   }
@@ -736,5 +849,10 @@ export default defineBackground(() => {
     void resumeCaptureInTab(tabId);
   });
 
+  chrome.tabs.onActivated.addListener(() => {
+    void syncCaptureBadge();
+  });
+
+  void syncCaptureBadge();
   console.log('Snapdoc service worker initialized');
 });

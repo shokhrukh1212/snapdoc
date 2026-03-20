@@ -36,6 +36,7 @@ export interface CapturedStep {
   url: string;
   pageTitle: string;
   timestamp: number;
+  stepType: 'click' | 'input' | 'navigate';
   selector: string;
   elementMetadata: StepElementMetadata;
   screenshotDataUrl: string | null;
@@ -54,6 +55,8 @@ export type ProjectStatus =
 export interface SnapdocProject {
   id: string;
   name: string;
+  nameSource?: 'auto' | 'user';
+  sourceDomain?: string | null;
   createdAt: number;
   updatedAt: number;
   steps: CapturedStep[];

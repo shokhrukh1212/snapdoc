@@ -1,4 +1,5 @@
 import type { SnapdocProject } from '../../../types/step';
+import { getProjectSourceDomain } from '../../../lib/project-metadata';
 
 function formatRelativeTime(timestamp: number): string {
   const diffMs = Date.now() - timestamp;
@@ -27,9 +28,38 @@ interface ProjectCardProps {
   onDelete: () => void;
 }
 
+function getProjectStatusLabel(status: SnapdocProject['status']): string {
+  switch (status) {
+    case 'exported':
+      return 'Exported';
+    case 'capturing':
+      return 'Capturing';
+    case 'processing':
+      return 'Processing';
+    case 'editing':
+    default:
+      return 'Draft';
+  }
+}
+
+function getProjectStatusClasses(status: SnapdocProject['status']): string {
+  switch (status) {
+    case 'exported':
+      return 'bg-green-100 text-green-700';
+    case 'capturing':
+    case 'processing':
+      return 'bg-amber-100 text-amber-700';
+    case 'editing':
+    default:
+      return 'bg-gray-100 text-gray-600';
+  }
+}
+
 export function ProjectCard({ project, onClick, onDelete }: ProjectCardProps) {
+  const sourceDomain = getProjectSourceDomain(project);
+
   return (
-    <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-gray-200 transition hover:-translate-y-0.5 hover:shadow-md">
+    <div className="rounded-[28px] bg-white p-4 shadow-sm ring-1 ring-gray-200 transition hover:-translate-y-0.5 hover:shadow-md">
       <div className="flex items-start gap-3">
         <button
           type="button"
@@ -40,10 +70,16 @@ export function ProjectCard({ project, onClick, onDelete }: ProjectCardProps) {
             <h3 className="truncate text-base font-semibold text-gray-900">
               {project.name}
             </h3>
-            <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-gray-600">
-              {project.status}
+            <span
+              className={`rounded-full px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide ${getProjectStatusClasses(project.status)}`}
+            >
+              {getProjectStatusLabel(project.status)}
             </span>
           </div>
+
+          {sourceDomain ? (
+            <p className="mt-1 truncate text-sm text-gray-500">{sourceDomain}</p>
+          ) : null}
 
           <p className="mt-2 text-sm text-gray-600">
             {project.steps.length} step{project.steps.length === 1 ? '' : 's'} ·{' '}

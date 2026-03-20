@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { getStepTypeLabel } from '../../../lib/step-presenters';
 import type { CapturedStep } from '../../../types/step';
 
 interface StepCardProps {
@@ -6,6 +7,7 @@ interface StepCardProps {
   stepNumber: number;
   onCaptionEdit: (stepId: string, newCaption: string) => void;
   onDelete: (stepId: string) => void;
+  onPreview: (stepId: string) => void;
   isDragging?: boolean;
 }
 
@@ -14,6 +16,7 @@ export function StepCard({
   stepNumber,
   onCaptionEdit,
   onDelete,
+  onPreview,
   isDragging = false,
 }: StepCardProps) {
   const caption = useMemo(
@@ -22,12 +25,24 @@ export function StepCard({
   );
   const [isEditing, setIsEditing] = useState(false);
   const [draftCaption, setDraftCaption] = useState(caption);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     if (!isEditing) {
       setDraftCaption(caption);
     }
   }, [caption, isEditing]);
+
+  useEffect(() => {
+    if (!isEditing || !textareaRef.current) {
+      return;
+    }
+
+    const textarea = textareaRef.current;
+    const caretPosition = textarea.value.length;
+    textarea.focus();
+    textarea.setSelectionRange(caretPosition, caretPosition);
+  }, [isEditing]);
 
   function saveCaption() {
     const nextCaption = draftCaption.trim();
@@ -39,10 +54,11 @@ export function StepCard({
   }
 
   const imageUrl = step.croppedScreenshotDataUrl ?? step.screenshotDataUrl;
+  const stepTypeLabel = getStepTypeLabel(step);
 
   return (
     <article
-      className={`overflow-hidden rounded-3xl bg-white shadow-sm ring-1 ring-gray-200 transition ${
+      className={`overflow-hidden rounded-[32px] bg-white shadow-sm ring-1 ring-gray-200 transition [content-visibility:auto] [contain-intrinsic-size:420px] ${
         isDragging ? 'scale-[0.99] shadow-lg ring-gray-300' : ''
       }`}
     >
@@ -62,11 +78,21 @@ export function StepCard({
         </button>
 
         {imageUrl ? (
-          <img
-            src={imageUrl}
-            alt={`Step ${stepNumber}`}
-            className="h-auto max-h-52 w-full object-cover"
-          />
+          <button
+            type="button"
+            onClick={() => {
+              onPreview(step.id);
+            }}
+            className="block w-full bg-gray-100"
+          >
+            <img
+              src={imageUrl}
+              alt={`Step ${stepNumber}`}
+              loading="lazy"
+              decoding="async"
+              className="h-auto max-h-80 w-full object-cover transition hover:scale-[1.01]"
+            />
+          </button>
         ) : (
           <div className="flex h-40 items-center justify-center bg-gray-100 text-sm text-gray-500">
             Screenshot unavailable
@@ -76,14 +102,28 @@ export function StepCard({
 
       <div className="space-y-3 p-4">
         <div className="flex items-center justify-between gap-3">
-          <p className="text-xs font-medium uppercase tracking-[0.18em] text-gray-400">
-            Caption
-          </p>
-          <p className="truncate text-xs text-gray-500">{step.pageTitle}</p>
+          <div className="flex items-center gap-2">
+            <p className="text-xs font-medium uppercase tracking-[0.18em] text-gray-400">
+              {stepTypeLabel}
+            </p>
+            <span className="rounded-full bg-gray-100 px-2 py-1 text-[11px] font-medium text-gray-600">
+              {step.pageTitle}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              onPreview(step.id);
+            }}
+            className="text-xs font-medium text-gray-500 transition hover:text-gray-900"
+          >
+            Zoom
+          </button>
         </div>
 
         {isEditing ? (
           <textarea
+            ref={textareaRef}
             value={draftCaption}
             onChange={(event) => {
               setDraftCaption(event.target.value);

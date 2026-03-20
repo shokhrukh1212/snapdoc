@@ -14,7 +14,11 @@ export interface DiffDiagnostics {
   currentPageLeft: number | null;
 }
 
-export type DiffStepStatus = 'unchanged' | 'changed' | 'missing';
+export type DiffStepStatus =
+  | 'unchanged'
+  | 'changed'
+  | 'missing'
+  | 'permission-required';
 
 export interface DiffCheckInput {
   stepId: string;
@@ -50,4 +54,5 @@ export interface DiffCheckResult {
   checkedAt: number;
   results: DiffStepResult[];
   loginWarnings: string[];
+  permissionWarnings: string[];
 }
