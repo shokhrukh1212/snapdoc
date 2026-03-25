@@ -9,6 +9,15 @@ import {
 import { renameProject as applyProjectRename } from '../../../lib/project-metadata';
 import type { SnapdocProject } from '../../../types/step';
 
+function isProjectStorageChangeKey(key: string): boolean {
+  return (
+    key === 'local:projectIndex' ||
+    key === 'projectIndex' ||
+    key.startsWith('local:project:') ||
+    key.startsWith('project:')
+  );
+}
+
 export function useProjects() {
   const [projects, setProjects] = useState<SnapdocProject[]>([]);
   const [loading, setLoading] = useState(true);
@@ -32,11 +41,7 @@ export function useProjects() {
         return;
       }
 
-      if (
-        Object.keys(changes).some((key) =>
-          key === 'local:projectIndex' || key.startsWith('local:project:'),
-        )
-      ) {
+      if (Object.keys(changes).some(isProjectStorageChangeKey)) {
         void refreshProjects();
       }
     };

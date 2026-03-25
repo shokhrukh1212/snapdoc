@@ -26,12 +26,13 @@ const ONBOARDING_STEPS = [
 
 export function CapturePage() {
   const { navigateTo } = useNavigation();
-  const [onboardingDismissed, setOnboardingDismissed] = useChromeStorage(
+  const [onboardingDismissed, setOnboardingDismissed, onboardingHydrated] = useChromeStorage(
     captureOnboardingDismissedItem,
     false,
   );
   const {
     session,
+    finalizedStepCount,
     captionStatus,
     captionSource,
     captionError,
@@ -41,17 +42,22 @@ export function CapturePage() {
     stopCapture,
   } = useCaptureState();
 
+  const isCaptureFinalizing =
+    isFinalizingCapture || captionStatus === 'generating';
   const isCaptureActive =
-    session.status === 'capturing' || session.status === 'processing';
+    session.status === 'capturing' ||
+    (session.status === 'processing' && !isCaptureFinalizing);
   const recentActions = isCaptureActive
     ? session.steps
         .slice(-3)
         .reverse()
         .map((step) => describeRecentAction(step))
     : [];
-  const liveStepCount = isCaptureActive ? session.steps.length : 0;
+  const displayStepCount = isCaptureActive
+    ? session.steps.length
+    : finalizedStepCount;
   const showProcessingCard =
-    session.status === 'processing' ||
+    isFinalizingCapture ||
     captionStatus === 'generating' ||
     captionStatus === 'error' ||
     (captionStatus === 'complete' && session.status !== 'idle');
@@ -63,7 +69,7 @@ export function CapturePage() {
       <div className="flex-1 space-y-4 p-4">
         <CaptureControls
           status={session.status}
-          stepCount={liveStepCount}
+          stepCount={displayStepCount}
           isFinalizingCapture={isFinalizingCapture}
           captionStatus={captionStatus}
           captionSource={captionSource}
@@ -87,7 +93,7 @@ export function CapturePage() {
           </div>
         ) : null}
 
-        {!onboardingDismissed ? (
+        {onboardingHydrated && !onboardingDismissed ? (
           <div className="rounded-[28px] bg-white p-5 shadow-sm ring-1 ring-gray-200">
             <div>
               <h2 className="text-base font-semibold text-gray-900">
@@ -127,14 +133,14 @@ export function CapturePage() {
               Don't show again
             </button>
           </div>
-        ) : (
+        ) : onboardingHydrated ? (
           <div className="rounded-[28px] bg-white p-5 shadow-sm ring-1 ring-gray-200">
             <h2 className="text-base font-semibold text-gray-900">Quick reminder</h2>
             <p className="mt-2 text-sm leading-6 text-gray-600">
               Start capture, perform the flow once, then review the generated guide in the full editor.
             </p>
           </div>
-        )}
+        ) : null}
 
         <div className="rounded-[28px] bg-white p-5 shadow-sm ring-1 ring-gray-200">
           <h2 className="text-base font-semibold text-gray-900">

@@ -4,8 +4,8 @@ import {
   type NavigationParams,
   type View,
 } from './context/NavigationContext';
+import { ToastProvider } from './context/ToastContext';
 import { CapturePage } from './pages/CapturePage';
-import { DiffResultsPage } from './pages/DiffResultsPage';
 import { EditorPage } from './pages/EditorPage';
 import { ProjectLibraryPage } from './pages/ProjectLibraryPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -61,7 +61,7 @@ export function App() {
       case 'editor':
         return <EditorPage />;
       case 'diff-results':
-        return <DiffResultsPage />;
+        return <EditorPage initialMode="diff-review" />;
       case 'settings':
         return <SettingsPage />;
       default: {
@@ -73,19 +73,21 @@ export function App() {
 
   return (
     <ErrorBoundary>
-      <NavigationProvider
-        value={{
-          canGoBack: true,
-          currentView,
-          goBack,
-          params,
-          navigateTo,
-        }}
-      >
-        <div className="flex min-h-screen flex-col bg-gray-50 text-gray-900">
-          {renderCurrentView()}
-        </div>
-      </NavigationProvider>
+      <ToastProvider>
+        <NavigationProvider
+          value={{
+            canGoBack: true,
+            currentView,
+            goBack,
+            params,
+            navigateTo,
+          }}
+        >
+          <div className="flex min-h-screen flex-col bg-gray-50 text-gray-900">
+            {renderCurrentView()}
+          </div>
+        </NavigationProvider>
+      </ToastProvider>
     </ErrorBoundary>
   );
 }

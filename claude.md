@@ -77,3 +77,37 @@ For each implementation phase, create `tasks/phase_{N}_implementation.md` with t
   - After changing only `Save Draft` to `Save Draft Now`: the button shows `Changed`, textarea and checkbox stay `Unchanged`.
 - **Important note for future debugging:**
   - `checkForChanges()` runs in the side panel context, not the service worker. Diff diagnostics appear in the side panel DevTools console.
+
+## gstack
+
+Use /browse from gstack for all web browsing.
+Never use mcp**claude-in-chrome**\* tools.
+
+Available skills:
+/office-hours
+/plan-ceo-review
+/plan-eng-review
+/plan-design-review
+/design-consultation
+/review
+/ship
+/land-and-deploy
+/canary
+/benchmark
+/browse
+/qa
+/qa-only
+/design-review
+/setup-browser-cookies
+/setup-deploy
+/retro
+/investigate
+/document-release
+/codex
+/cso
+/autoplan
+/careful
+/freeze
+/guard
+/unfreeze
+/gstack-upgrade

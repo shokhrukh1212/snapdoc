@@ -15,21 +15,21 @@ export function NavHeader({
   const { canGoBack, goBack } = useNavigation();
 
   return (
-    <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-gray-200 bg-white px-4 py-3">
+    <div className="snap-z-sticky flex min-h-14 items-center gap-3 border-b border-[var(--snapdoc-border)] bg-white px-4">
       {showBack && canGoBack ? (
         <button
           type="button"
           onClick={() => {
             goBack();
           }}
-          className="rounded-lg px-2 py-1 text-sm font-medium text-gray-600 transition hover:bg-gray-100 hover:text-gray-900"
+          className="snap-focus-ring snap-ghost-button rounded-lg px-2 py-1.5 text-[13px] font-medium text-[var(--snapdoc-text-secondary)] hover:text-[var(--snapdoc-text-primary)]"
         >
           Back
         </button>
       ) : null}
 
       <div className="min-w-0 flex-1">
-        <div className="min-w-0 truncate text-lg font-semibold text-gray-900">{title}</div>
+        <div className="snap-type-guide-title min-w-0 truncate">{title}</div>
       </div>
 
       {rightAction ? <div className="shrink-0">{rightAction}</div> : null}

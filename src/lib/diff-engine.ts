@@ -11,6 +11,29 @@ const POST_LOAD_DELAY_MS = 1_000;
 const POSITION_THRESHOLD_PX = 50;
 const LOGIN_WALL_THRESHOLD = 0.5;
 
+function isErrorPageUrl(url: string | undefined): boolean {
+  return typeof url === 'string' && url.startsWith('chrome-error://');
+}
+
+function buildPageLoadFailureResults(
+  steps: CapturedStep[],
+  details = 'Page could not be loaded for diff check',
+): { results: DiffStepResult[]; possibleLoginWall: boolean } {
+  return {
+    results: steps.map((step) => ({
+      stepId: step.id,
+      status: 'missing' as const,
+      details,
+    })),
+    possibleLoginWall: false,
+  };
+}
+
+function isKnownErrorPageFailure(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /showing error page/i.test(message);
+}
+
 function groupStepsByUrl(steps: CapturedStep[]): Map<string, CapturedStep[]> {
   const groups = new Map<string, CapturedStep[]>();
 
@@ -212,46 +235,81 @@ async function checkStepsOnUrl(
   url: string,
   steps: CapturedStep[],
 ): Promise<{ results: DiffStepResult[]; possibleLoginWall: boolean }> {
-  await chrome.tabs.update(tabId, { url });
-  await waitForTabLoad(tabId);
-  await delay(POST_LOAD_DELAY_MS);
+  const manualSteps = steps.filter((step) => step.selector.trim().length === 0);
+  const diffableSteps = steps.filter((step) => step.selector.trim().length > 0);
 
-  const inputs: DiffCheckInput[] = steps.map((step) => ({
-    stepId: step.id,
-    selector: step.selector,
-    originalText: step.elementMetadata.innerText,
-    originalTagName: step.elementMetadata.tagName,
-    originalBoundingRect: {
-      top: step.elementMetadata.boundingRect.top,
-      left: step.elementMetadata.boundingRect.left,
-      width: step.elementMetadata.boundingRect.width,
-      height: step.elementMetadata.boundingRect.height,
-      pageTop: step.elementMetadata.boundingRect.pageTop,
-      pageLeft: step.elementMetadata.boundingRect.pageLeft,
-    },
-  }));
+  if (diffableSteps.length === 0) {
+    return {
+      results: manualSteps.map((step) => ({
+        stepId: step.id,
+        status: 'unchanged' as const,
+        details: 'Manual step skipped during diff check',
+      })),
+      possibleLoginWall: false,
+    };
+  }
 
-  const injectionResults = await chrome.scripting.executeScript({
-    target: { tabId },
-    func: injectedDiffCheck,
-    args: [inputs, POSITION_THRESHOLD_PX],
-  });
+  try {
+    await chrome.tabs.update(tabId, { url });
+    await waitForTabLoad(tabId);
+    await delay(POST_LOAD_DELAY_MS);
 
-  const outputs = (injectionResults[0]?.result ?? []) as DiffCheckOutput[];
-  console.debug('[Snapdoc] Diff outputs', { url, outputs });
-  const missingCount = outputs.filter((result) => result.status === 'missing').length;
-  const possibleLoginWall =
-    steps.length > 1 && missingCount / steps.length > LOGIN_WALL_THRESHOLD;
+    const loadedTab = await chrome.tabs.get(tabId).catch(() => undefined);
+    if (isErrorPageUrl(loadedTab?.url)) {
+      return buildPageLoadFailureResults(steps);
+    }
 
-  return {
-    results: outputs.map((result) => ({
-      stepId: result.stepId,
-      status: result.status,
-      details: possibleLoginWall ? 'Page may require login' : result.details,
-      diagnostics: result.diagnostics,
-    })),
-    possibleLoginWall,
-  };
+    const inputs: DiffCheckInput[] = diffableSteps.map((step) => ({
+      stepId: step.id,
+      selector: step.selector,
+      originalText: step.elementMetadata.innerText,
+      originalTagName: step.elementMetadata.tagName,
+      originalBoundingRect: {
+        top: step.elementMetadata.boundingRect.top,
+        left: step.elementMetadata.boundingRect.left,
+        width: step.elementMetadata.boundingRect.width,
+        height: step.elementMetadata.boundingRect.height,
+        pageTop: step.elementMetadata.boundingRect.pageTop,
+        pageLeft: step.elementMetadata.boundingRect.pageLeft,
+      },
+    }));
+
+    const injectionResults = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: injectedDiffCheck,
+      args: [inputs, POSITION_THRESHOLD_PX],
+    });
+
+    const outputs = (injectionResults[0]?.result ?? []) as DiffCheckOutput[];
+    console.debug('[Snapdoc] Diff outputs', { url, outputs });
+    const missingCount = outputs.filter((result) => result.status === 'missing').length;
+    const possibleLoginWall =
+      diffableSteps.length > 1 &&
+      missingCount / diffableSteps.length > LOGIN_WALL_THRESHOLD;
+
+    return {
+      results: [
+        ...outputs.map((result) => ({
+          stepId: result.stepId,
+          status: result.status,
+          details: possibleLoginWall ? 'Page may require login' : result.details,
+          diagnostics: result.diagnostics,
+        })),
+        ...manualSteps.map((step) => ({
+          stepId: step.id,
+          status: 'unchanged' as const,
+          details: 'Manual step skipped during diff check',
+        })),
+      ],
+      possibleLoginWall,
+    };
+  } catch (error) {
+    if (isKnownErrorPageFailure(error)) {
+      return buildPageLoadFailureResults(steps);
+    }
+
+    throw error;
+  }
 }
 
 export async function checkForChanges(

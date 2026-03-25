@@ -20,9 +20,41 @@ const INITIAL_RETRY_DELAY_MS = 1000;
 const MAX_VALIDATION_ATTEMPTS = 2;
 const MAX_CAPTION_WORDS = 12;
 const WEAK_VERBS = ['observe', 'explore', 'notice'];
+const RAW_DOM_TAG_NAMES = [
+  'a',
+  'article',
+  'aside',
+  'container',
+  'div',
+  'footer',
+  'form',
+  'header',
+  'img',
+  'input',
+  'li',
+  'main',
+  'nav',
+  'section',
+  'span',
+  'svg',
+  'textarea',
+] as const;
+const GENERIC_TARGET_NOUNS = [
+  'area',
+  'button',
+  'dropdown',
+  'element',
+  'field',
+  'icon',
+  'image',
+  'item',
+  'link',
+  'menu',
+] as const;
 const APPROVED_VERBS = [
   'click',
   'select',
+  'scroll',
   'open',
   'navigate',
   'enter',
@@ -62,7 +94,11 @@ Rules:
 - Return only the instruction text. Do not include "Step N:" prefixes or numbering.
 - Keep each caption to 12 words or fewer.
 - Use the element label, visible text, placeholder, or page context.
+- Never mention raw HTML or DOM element names like div, span, input, section, container, or a.
+- Never fall back to vague targets like "the div", "the span", "the button", or "the input".
 - Never mention CSS selectors, IDs, test fixtures, implementation names, or debugging labels.
+- If you cannot identify a clear label, describe what the user can see, such as visible text, icon meaning, or surrounding area.
+- If the target is still ambiguous, use a user-facing fallback like "the highlighted element" or "the highlighted field".
 - If the action is text entry, use Enter or Type.
 - If the action opens a new page or destination, use Open or Navigate to.
 
@@ -79,7 +115,7 @@ function buildUserMessage(stepsData: StepPromptData[]): string {
       `  Step type: ${step.stepType}`,
       `  URL: ${step.url}`,
       `  Page title: ${step.pageTitle}`,
-      `  Element: <${step.tagName}>`,
+      `  Element tag (for context only, do not mention it): ${step.tagName}`,
     ];
 
     if (step.innerText) {
@@ -100,7 +136,9 @@ function buildUserMessage(stepsData: StepPromptData[]): string {
 
     if (step.parentContext) {
       const parent = step.parentContext;
-      const parentParts: string[] = [`<${parent.tagName}>`];
+      const parentParts: string[] = [
+        `tag="${parent.tagName}" (context only, do not mention this tag name)`,
+      ];
 
       if (parent.role) {
         parentParts.push(`role="${parent.role}"`);
@@ -291,6 +329,47 @@ function containsUiNoise(value: string): boolean {
   );
 }
 
+function stripLeadingVerbPhrase(value: string): string {
+  return value
+    .replace(/^navigate to\s+/i, '')
+    .replace(/^scroll to\s+/i, '')
+    .replace(/^(click|select|open|enter|type|check|uncheck|choose|toggle|upload|search)\s+/i, '')
+    .trim();
+}
+
+function containsRawDomReference(value: string): boolean {
+  const normalized = normalizeWhitespace(value).toLowerCase();
+
+  if (/<\/?[a-z][a-z0-9-]*>/i.test(normalized)) {
+    return true;
+  }
+
+  const remainder = stripLeadingVerbPhrase(normalized)
+    .replace(/^(the|a|an)\s+/, '')
+    .trim();
+
+  if (!remainder) {
+    return false;
+  }
+
+  const genericHighlightedTargetPattern = new RegExp(
+    `^highlighted\\s+(${GENERIC_TARGET_NOUNS.join('|')})$`,
+    'i',
+  );
+
+  if (genericHighlightedTargetPattern.test(remainder)) {
+    return false;
+  }
+
+  const rawDomTagPattern = new RegExp(`\\b(${RAW_DOM_TAG_NAMES.join('|')})\\b`, 'i');
+  if (rawDomTagPattern.test(remainder)) {
+    return true;
+  }
+
+  const genericBareTargetPattern = new RegExp(`^(${GENERIC_TARGET_NOUNS.join('|')})$`, 'i');
+  return genericBareTargetPattern.test(remainder);
+}
+
 function startsWithWeakVerb(value: string): boolean {
   const firstWord = value.split(/\s+/)[0]?.toLowerCase() ?? '';
   return WEAK_VERBS.includes(firstWord);
@@ -305,10 +384,27 @@ function countWords(value: string): number {
   return value.split(/\s+/).filter(Boolean).length;
 }
 
+function truncateDescription(value: string, maxLength: number): string {
+  return value.length > maxLength ? `${value.slice(0, maxLength)}...` : value;
+}
+
+function getSafeContextLabel(value: string | null | undefined, maxLength: number): string | null {
+  const normalized = normalizeWhitespace(value ?? '');
+  if (!normalized || containsUiNoise(normalized) || containsRawDomReference(normalized)) {
+    return null;
+  }
+
+  return truncateDescription(normalized, maxLength);
+}
+
 function getPreferredVerb(step: CapturedStep): string {
   switch (step.stepType) {
     case 'input':
       return step.elementMetadata.placeholder ? 'Enter' : 'Type';
+    case 'select':
+      return 'Select';
+    case 'scroll':
+      return 'Scroll to';
     case 'navigate':
       return 'Open';
     case 'click':
@@ -317,51 +413,57 @@ function getPreferredVerb(step: CapturedStep): string {
   }
 }
 
-function getElementDescription(step: CapturedStep): string {
+function getFallbackTarget(step: CapturedStep): string {
+  switch (step.stepType) {
+    case 'input':
+      return 'the highlighted field';
+    case 'select':
+      return 'the highlighted option';
+    case 'scroll':
+      return 'the highlighted area';
+    case 'navigate':
+      return 'the highlighted item';
+    case 'click':
+    default:
+      return 'the highlighted element';
+  }
+}
+
+function getElementDescription(step: CapturedStep): { text: string; generic: boolean } {
   const meta = step.elementMetadata;
-  const primaryText = normalizeWhitespace(
-    meta.ariaLabel ?? meta.innerText ?? meta.placeholder ?? '',
-  );
+  const maxLength = step.stepType === 'input' ? 36 : 42;
+  const primaryCandidates = [
+    meta.ariaLabel,
+    meta.innerText,
+    meta.placeholder,
+    meta.parentContext?.ariaLabel,
+    meta.parentContext?.textSnippet,
+  ];
 
-  if (primaryText) {
-    if (step.stepType === 'input') {
-      return primaryText.length > 36 ? `${primaryText.slice(0, 36)}...` : primaryText;
+  for (const candidate of primaryCandidates) {
+    const safeLabel = getSafeContextLabel(candidate, maxLength);
+    if (safeLabel) {
+      return { text: safeLabel, generic: false };
     }
-
-    return primaryText.length > 42 ? `${primaryText.slice(0, 42)}...` : primaryText;
   }
 
-  const tagDescriptions: Record<string, string> = {
-    button: 'button',
-    a: 'link',
-    input: 'field',
-    select: 'dropdown',
-    textarea: 'text area',
-    img: 'image',
-    svg: 'icon',
-  };
-
-  return `the ${tagDescriptions[meta.tagName] ?? meta.tagName}`;
+  return { text: getFallbackTarget(step), generic: true };
 }
 
 function buildDeterministicCaption(step: CapturedStep): string {
   const verb = getPreferredVerb(step);
   const description = getElementDescription(step);
-  const parentContext = normalizeWhitespace(
+  const parentContext = getSafeContextLabel(
     step.elementMetadata.parentContext?.ariaLabel ??
-      step.elementMetadata.parentContext?.textSnippet ??
-      '',
+      step.elementMetadata.parentContext?.textSnippet,
+    32,
   );
 
-  if (step.stepType === 'input') {
-    return parentContext
-      ? `${verb} ${description} in ${parentContext}`
-      : `${verb} ${description}`;
+  if (description.generic && parentContext) {
+    return `${verb} ${description.text} in ${parentContext}`;
   }
 
-  return parentContext
-    ? `${verb} ${description} in ${parentContext}`
-    : `${verb} ${description}`;
+  return `${verb} ${description.text}`;
 }
 
 function normalizeCaption(caption: string): string {
@@ -380,6 +482,10 @@ function isValidCaption(caption: string): boolean {
   }
 
   if (containsUiNoise(caption)) {
+    return false;
+  }
+
+  if (containsRawDomReference(caption)) {
     return false;
   }
 

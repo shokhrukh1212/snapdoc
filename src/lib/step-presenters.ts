@@ -25,6 +25,10 @@ export function getStepTypeLabel(step: CapturedStep): string {
       return 'Input';
     case 'navigate':
       return 'Navigate';
+    case 'scroll':
+      return 'Scroll';
+    case 'select':
+      return 'Select';
     case 'click':
     default:
       return 'Click';
@@ -39,6 +43,10 @@ export function describeRecentAction(step: CapturedStep): string {
       return label ? `Entered ${label}` : 'Entered text';
     case 'navigate':
       return label ? `Opened ${label}` : 'Opened a new page';
+    case 'scroll':
+      return label ? `Scrolled to ${label}` : 'Scrolled the page';
+    case 'select':
+      return label ? `Selected ${label}` : 'Selected an option';
     case 'click':
     default:
       return label ? `Clicked ${label}` : 'Clicked an element';

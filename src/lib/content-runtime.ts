@@ -1,4 +1,3 @@
-import { applyAnnotation, isAnnotationElement, removeAnnotation } from './annotation';
 import {
   extractElementMetadata,
   resolveCaptureElement,
@@ -7,6 +6,7 @@ import { setupNavigationDetection } from './navigation-detector';
 import { generateSelector } from './selector-generator';
 import {
   buildShadowSelector,
+  deepQuerySelector,
   getShadowHostChain,
   resolveDeepTarget,
 } from './shadow-dom';
@@ -18,8 +18,6 @@ declare global {
     __snapdocRuntimeInitialized?: boolean;
   }
 }
-
-const CAPTURE_NOTICE_ID = 'snapdoc-capture-notice';
 
 function isSnapdocMessage(value: unknown): value is SnapdocMessage {
   return (
@@ -33,10 +31,13 @@ function isSnapdocMessage(value: unknown): value is SnapdocMessage {
 function inferStepType(target: Element): CapturedStep['stepType'] {
   const tagName = target.tagName.toLowerCase();
 
+  if (tagName === 'select') {
+    return 'select';
+  }
+
   if (
     tagName === 'input' ||
     tagName === 'textarea' ||
-    tagName === 'select' ||
     (target instanceof HTMLElement && target.isContentEditable)
   ) {
     return 'input';
@@ -51,40 +52,6 @@ function inferStepType(target: Element): CapturedStep['stepType'] {
   }
 
   return 'click';
-}
-
-function showCaptureNotice(message: string): void {
-  const existing = document.getElementById(CAPTURE_NOTICE_ID);
-  existing?.remove();
-
-  const notice = document.createElement('div');
-  notice.id = CAPTURE_NOTICE_ID;
-  notice.textContent = message;
-  notice.style.position = 'fixed';
-  notice.style.top = '20px';
-  notice.style.right = '20px';
-  notice.style.zIndex = '2147483647';
-  notice.style.padding = '10px 14px';
-  notice.style.borderRadius = '14px';
-  notice.style.background = 'rgba(17, 24, 39, 0.92)';
-  notice.style.color = '#fff';
-  notice.style.fontFamily = 'ui-sans-serif, system-ui, sans-serif';
-  notice.style.fontSize = '13px';
-  notice.style.boxShadow = '0 20px 40px rgba(15, 23, 42, 0.22)';
-  notice.style.pointerEvents = 'none';
-  notice.style.transition = 'opacity 180ms ease';
-  notice.style.opacity = '1';
-  notice.setAttribute('data-snapdoc-annotation', 'true');
-
-  document.documentElement.append(notice);
-
-  window.setTimeout(() => {
-    notice.style.opacity = '0';
-  }, 1800);
-
-  window.setTimeout(() => {
-    notice.remove();
-  }, 2100);
 }
 
 function buildTargetSelector(target: Element): string {
@@ -104,6 +71,53 @@ function buildTargetSelector(target: Element): string {
   segments.push(generateSelector(target, root));
 
   return buildShadowSelector(segments) ?? generateSelector(target);
+}
+
+const ANNOTATION_ID_PREFIX = 'snapdoc-annotation-';
+
+function getAnnotationElementId(stepId: string): string {
+  return `${ANNOTATION_ID_PREFIX}${stepId}`;
+}
+
+function applyAnnotation(stepId: string, selector: string): boolean {
+  const target = deepQuerySelector(selector);
+
+  if (!target || !(target instanceof HTMLElement)) {
+    return false;
+  }
+
+  const rect = target.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) {
+    return false;
+  }
+
+  const existing = document.getElementById(getAnnotationElementId(stepId));
+  existing?.remove();
+
+  const overlay = document.createElement('div');
+  const computedStyle = window.getComputedStyle(target);
+
+  overlay.id = getAnnotationElementId(stepId);
+  overlay.setAttribute('aria-hidden', 'true');
+  overlay.style.position = 'fixed';
+  overlay.style.top = `${rect.top}px`;
+  overlay.style.left = `${rect.left}px`;
+  overlay.style.width = `${rect.width}px`;
+  overlay.style.height = `${rect.height}px`;
+  overlay.style.pointerEvents = 'none';
+  overlay.style.zIndex = '2147483647';
+  overlay.style.border = '4px solid #facc15';
+  overlay.style.borderRadius = computedStyle.borderRadius || '16px';
+  overlay.style.boxShadow = '0 0 0 3px rgba(250, 204, 21, 0.4)';
+  overlay.style.background = 'transparent';
+  overlay.style.transition = 'none';
+
+  document.documentElement.appendChild(overlay);
+  return true;
+}
+
+function removeAnnotation(stepId: string): void {
+  document.getElementById(getAnnotationElementId(stepId))?.remove();
 }
 
 export function initializeSnapdocContent(): void {
@@ -131,7 +145,7 @@ export function initializeSnapdocContent(): void {
     }
 
     const target = resolveDeepTarget(event);
-    if (!target || !target.isConnected || isAnnotationElement(target)) {
+    if (!target || !target.isConnected) {
       return;
     }
 
@@ -152,6 +166,14 @@ export function initializeSnapdocContent(): void {
       croppedScreenshotDataUrl: null,
       caption: null,
       userEditedCaption: null,
+      userEditedStepType: null,
+      userEditedTargetElement: null,
+      userNotes: null,
+      captureViewport: {
+        width: window.innerWidth,
+        height: window.innerHeight,
+        devicePixelRatio: window.devicePixelRatio,
+      },
       annotationApplied: false,
     };
 
@@ -180,7 +202,6 @@ export function initializeSnapdocContent(): void {
 
         captureActive = true;
         stepIndex = 0;
-        showCaptureNotice('Snapdoc is capturing your actions');
         navigationCleanup = setupNavigationDetection(
           (target, type, listener, options) => {
             target.addEventListener(type, listener, options);
@@ -200,6 +221,11 @@ export function initializeSnapdocContent(): void {
 
       case 'STOP_CAPTURE':
         captureActive = false;
+        document
+          .querySelectorAll<HTMLElement>(`[id^="${ANNOTATION_ID_PREFIX}"]`)
+          .forEach((element) => {
+            element.remove();
+          });
         navigationCleanup?.();
         navigationCleanup = null;
         break;
@@ -214,12 +240,11 @@ export function initializeSnapdocContent(): void {
         break;
 
       case 'REMOVE_ANNOTATION':
-        if (removeAnnotation(message.payload.stepId)) {
-          void sendMessage({
-            type: 'ANNOTATION_REMOVED',
-            payload: { stepId: message.payload.stepId },
-          });
-        }
+        removeAnnotation(message.payload.stepId);
+        void sendMessage({
+          type: 'ANNOTATION_REMOVED',
+          payload: { stepId: message.payload.stepId },
+        });
         break;
 
       default:

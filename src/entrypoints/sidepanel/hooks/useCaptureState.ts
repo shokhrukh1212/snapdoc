@@ -24,6 +24,7 @@ export function useCaptureState() {
   const [session] = useChromeStorage(captureSessionItem, DEFAULT_CAPTURE_SESSION);
   const [lastProjectId, setLastProjectId] = useState<string | null>(null);
   const [isFinalizingCapture, setIsFinalizingCapture] = useState(false);
+  const [finalizedStepCount, setFinalizedStepCount] = useState(0);
   const [captionStatus, setCaptionStatus] = useState<
     'idle' | 'generating' | 'complete' | 'error'
   >('idle');
@@ -48,10 +49,12 @@ export function useCaptureState() {
 
         if (message.payload.status === 'capturing' || message.payload.status === 'error') {
           setIsFinalizingCapture(false);
+          setFinalizedStepCount(0);
         }
 
         if (message.payload.status === 'idle' && !message.payload.projectId) {
           setIsFinalizingCapture(false);
+          setFinalizedStepCount(0);
         }
       }
 
@@ -66,6 +69,7 @@ export function useCaptureState() {
 
         if (message.payload.status === 'complete' || message.payload.status === 'error') {
           setIsFinalizingCapture(false);
+          setFinalizedStepCount(0);
         }
       }
     };
@@ -83,6 +87,7 @@ export function useCaptureState() {
     setCaptionSource(null);
     setCaptionError(null);
     setCaptureError(null);
+    setFinalizedStepCount(0);
     setLastProjectId(null);
 
     const [activeTab] = await chrome.tabs.query({
@@ -106,7 +111,9 @@ export function useCaptureState() {
   }, []);
 
   const stopCapture = useCallback(async () => {
-    setIsFinalizingCapture(session.steps.length > 0);
+    const stepCount = session.steps.length;
+    setFinalizedStepCount(stepCount);
+    setIsFinalizingCapture(stepCount > 0);
     await browser.runtime.sendMessage({ type: 'STOP_CAPTURE' });
   }, [session.steps.length]);
 
@@ -114,6 +121,7 @@ export function useCaptureState() {
     session,
     lastProjectId,
     isFinalizingCapture,
+    finalizedStepCount,
     captionStatus,
     captionSource,
     captionError,

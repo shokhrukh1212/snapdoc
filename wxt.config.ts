@@ -23,6 +23,7 @@ export default defineConfig({
     optional_host_permissions: ['<all_urls>', 'http://*/*', 'https://*/*'],
     permissions: [
       'activeTab',
+      'downloads',
       'storage',
       'unlimitedStorage',
       'tabs',

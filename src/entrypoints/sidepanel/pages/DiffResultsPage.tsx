@@ -15,7 +15,6 @@ import { EmptyState } from '../components/EmptyState';
 import { NavHeader } from '../components/NavHeader';
 import { RecaptureFlow } from '../components/RecaptureFlow';
 import { ScreenshotLightbox } from '../components/ScreenshotLightbox';
-import { Toast } from '../components/Toast';
 import { useNavigation } from '../context/NavigationContext';
 import { useToast } from '../hooks/useToast';
 
@@ -34,7 +33,7 @@ function getDisplayedStatus(
 
 export function DiffResultsPage() {
   const { params, navigateTo } = useNavigation();
-  const { toast, showToast, dismissToast } = useToast();
+  const toast = useToast();
   const [project, setProject] = useState<SnapdocProject | null>(null);
   const [checkStatus, setCheckStatus] = useState<'checking' | 'done' | 'error'>(
     'checking',
@@ -173,9 +172,9 @@ export function DiffResultsPage() {
       });
 
       setRecaptureStepId(null);
-      showToast({ message: 'Step re-captured successfully' });
+      toast.success('Step re-captured successfully');
     },
-    [projectId, showToast],
+    [projectId, toast],
   );
 
   async function handleRecaptureStart(step: CapturedStep): Promise<void> {
@@ -187,10 +186,9 @@ export function DiffResultsPage() {
       );
       setRecaptureStepId(step.id);
     } catch (error) {
-      showToast({
-        message:
-          error instanceof Error ? error.message : 'Failed to start re-capture',
-      });
+      toast.error(
+        error instanceof Error ? error.message : 'Failed to start re-capture',
+      );
     }
   }
 
@@ -363,8 +361,6 @@ export function DiffResultsPage() {
       />
 
       <div className="flex-1 space-y-4 p-4">{renderBody()}</div>
-
-      {toast ? <Toast {...toast} onDismiss={dismissToast} /> : null}
     </div>
   );
 }
