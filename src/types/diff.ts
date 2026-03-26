@@ -56,3 +56,39 @@ export interface DiffCheckResult {
   loginWarnings: string[];
   permissionWarnings: string[];
 }
+
+export type WordDiffPartType = 'equal' | 'added' | 'removed';
+
+export interface WordDiffPart {
+  type: WordDiffPartType;
+  text: string;
+}
+
+export type DiffReviewStatus = 'unchanged' | 'changed' | 'new' | 'deleted';
+
+export type DiffReviewDecision =
+  | 'pending'
+  | 'accepted'
+  | 'rejected'
+  | 'included'
+  | 'skipped'
+  | 'kept'
+  | 'removed';
+
+export interface DiffReviewItem {
+  id: string;
+  stepId: string;
+  status: DiffReviewStatus;
+  before?: import('./step').CapturedStep;
+  after?: import('./step').CapturedStep;
+  captionDiff: WordDiffPart[];
+  reviewDecision: DiffReviewDecision;
+  insertAfterStepId?: string | null;
+}
+
+export interface DiffReviewSummary {
+  totalSteps: number;
+  changedCount: number;
+  reviewedCount: number;
+  reviewableCount: number;
+}

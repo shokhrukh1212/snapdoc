@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
+import { EditorPage } from './EditorPage';
 import { ErrorBoundary } from '../sidepanel/components/ErrorBoundary';
-import { DiffResultsPage } from '../sidepanel/pages/DiffResultsPage';
-import { EditorPage } from '../sidepanel/pages/EditorPage';
 import {
   NavigationProvider,
   type NavigationParams,
   type View,
 } from '../sidepanel/context/NavigationContext';
+import { ToastProvider } from '../sidepanel/context/ToastContext';
 import {
   buildEditorUrl,
   parseEditorLocation,
@@ -88,19 +88,25 @@ export function App() {
 
   return (
     <ErrorBoundary>
-      <NavigationProvider
-        value={{
-          canGoBack: false,
-          currentView,
-          goBack,
-          params,
-          navigateTo,
-        }}
-      >
-        <div className="min-h-screen bg-gray-50 text-gray-900">
-          {currentView === 'diff-results' ? <DiffResultsPage /> : <EditorPage />}
-        </div>
-      </NavigationProvider>
+      <ToastProvider>
+        <NavigationProvider
+          value={{
+            canGoBack: false,
+            currentView,
+            goBack,
+            params,
+            navigateTo,
+          }}
+        >
+          <div className="min-h-screen bg-gray-50 text-gray-900">
+            {currentView === 'diff-results' ? (
+              <EditorPage initialMode="diff-review" />
+            ) : (
+              <EditorPage />
+            )}
+          </div>
+        </NavigationProvider>
+      </ToastProvider>
     </ErrorBoundary>
   );
 }

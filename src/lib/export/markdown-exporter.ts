@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { getProjectSourceDomain } from '../project-metadata';
 import type { CapturedStep, SnapdocProject } from '../../types/step';
+import { getExportFullScreenshot } from './screenshot-source';
 import type { ExportResult } from './types';
 
 function getStepCaption(step: CapturedStep, index: number): string {
@@ -9,10 +10,6 @@ function getStepCaption(step: CapturedStep, index: number): string {
 
 function sanitizeFileName(value: string): string {
   return value.replace(/[^a-zA-Z0-9-_ ]/g, '').trim() || 'snapdoc-guide';
-}
-
-function getStepImage(step: CapturedStep): string | null {
-  return step.croppedScreenshotDataUrl ?? step.screenshotDataUrl;
 }
 
 function getExtensionForMimeType(mimeType: string): string {
@@ -57,11 +54,16 @@ function stripStepPrefix(caption: string, index: number): string {
   return caption.replace(numberedPrefix, '').trim();
 }
 
+function normalizeHeading(value: string | null | undefined): string {
+  return value?.replace(/\s+/g, ' ').trim().toLowerCase() ?? '';
+}
+
 export function generateMarkdown(
   project: SnapdocProject,
   imageReferences: Map<string, string>,
 ): string {
   const sourceDomain = getProjectSourceDomain(project) ?? 'Unknown source';
+  const normalizedProjectTitle = normalizeHeading(project.name);
   const lines: string[] = [
     `# ${project.name}`,
     '',
@@ -81,11 +83,20 @@ export function generateMarkdown(
     const caption = getStepCaption(step, index);
     const bodyText = stripStepPrefix(caption, index) || caption;
     const imageUrl = imageReferences.get(step.id);
+    const pageTitle = step.pageTitle.replace(/\s+/g, ' ').trim();
+    const normalizedPageTitle = normalizeHeading(pageTitle);
 
-    if (step.pageTitle !== previousPageTitle) {
-      lines.push(`## ${step.pageTitle}`);
+    if (
+      normalizedPageTitle &&
+      normalizedPageTitle !== previousPageTitle &&
+      !(index === 0 && normalizedPageTitle === normalizedProjectTitle)
+    ) {
+      lines.push(`## ${pageTitle}`);
       lines.push('');
-      previousPageTitle = step.pageTitle;
+    }
+
+    if (normalizedPageTitle) {
+      previousPageTitle = normalizedPageTitle;
     }
 
     lines.push(`## Step ${index + 1}`);
@@ -107,18 +118,46 @@ export function generateMarkdown(
   return lines.join('\n');
 }
 
-export async function downloadMarkdown(project: SnapdocProject): Promise<ExportResult> {
+function triggerDownload(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+
+  anchor.href = url;
+  anchor.download = fileName;
+  anchor.click();
+
+  URL.revokeObjectURL(url);
+}
+
+export async function downloadMarkdown(
+  project: SnapdocProject,
+  options?: { includeImageFiles?: boolean },
+): Promise<ExportResult> {
+  const includeImageFiles = options?.includeImageFiles ?? true;
   const archiveName = `${sanitizeFileName(project.name)}.zip`;
+  const imageReferences = new Map<string, string>();
+
+  if (!includeImageFiles) {
+    const markdown = generateMarkdown(project, imageReferences);
+    const fileName = `${sanitizeFileName(project.name)}.md`;
+    triggerDownload(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }), fileName);
+
+    return {
+      success: true,
+      message: `Markdown exported: ${fileName}`,
+      fileName,
+    };
+  }
+
   const zip = new JSZip();
   const imagesFolder = zip.folder('images');
-  const imageReferences = new Map<string, string>();
 
   if (!imagesFolder) {
     throw new Error('Failed to create image folder for Markdown export');
   }
 
   project.steps.forEach((step, index) => {
-    const image = getStepImage(step);
+    const image = getExportFullScreenshot(step);
     if (!image) {
       return;
     }
@@ -134,14 +173,7 @@ export async function downloadMarkdown(project: SnapdocProject): Promise<ExportR
   zip.file('guide.md', markdown);
 
   const blob = await zip.generateAsync({ type: 'blob' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-
-  anchor.href = url;
-  anchor.download = archiveName;
-  anchor.click();
-
-  URL.revokeObjectURL(url);
+  triggerDownload(blob, archiveName);
 
   return {
     success: true,

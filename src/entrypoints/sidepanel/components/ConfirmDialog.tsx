@@ -32,17 +32,17 @@ export function ConfirmDialog({
         <button
           type="button"
           onClick={onCancel}
-          className="rounded-2xl border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50"
+          className="snap-focus-ring snap-ghost-button snap-type-toolbar rounded-xl border border-[var(--snapdoc-border)] px-4 py-2"
         >
           {cancelLabel}
         </button>
         <button
           type="button"
           onClick={onConfirm}
-          className={`rounded-2xl px-4 py-2 text-sm font-semibold text-white transition ${
+          className={`snap-focus-ring snap-primary-button rounded-xl px-4 py-2 text-[13px] font-semibold text-white ${
             tone === 'danger'
-              ? 'bg-red-600 hover:bg-red-500'
-              : 'bg-gray-950 hover:bg-gray-800'
+              ? 'bg-[var(--snapdoc-danger)] hover:bg-red-600'
+              : 'bg-[var(--snapdoc-accent)] hover:bg-[var(--snapdoc-accent-hover)]'
           }`}
         >
           {confirmLabel}

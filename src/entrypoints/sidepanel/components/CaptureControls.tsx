@@ -24,20 +24,25 @@ export function CaptureControls({
 }: CaptureControlsProps) {
   const isProcessing =
     isFinalizingCapture ||
-    status === 'processing' ||
     captionStatus === 'generating';
-  const isCapturing = status === 'capturing';
+  const isCapturing =
+    status === 'capturing' || (status === 'processing' && !isProcessing);
   const isBusy = isProcessing;
+  const hasCapturedSteps = stepCount > 0;
   const liveStatusTitle = isProcessing
-    ? `Preparing ${stepCount} captured step${stepCount === 1 ? '' : 's'}`
+    ? hasCapturedSteps
+      ? `Preparing ${stepCount} captured step${stepCount === 1 ? '' : 's'}`
+      : 'Finalizing your guide'
     : isCapturing
       ? `Captured ${stepCount} step${stepCount === 1 ? '' : 's'}`
-    : 'No active capture';
+      : 'No active capture';
   const liveStatusCopy = isProcessing
-    ? `Snapdoc is saving this capture and generating captions${captionSource ? ` with ${captionSource}` : ''}. The editor opens automatically when it is ready.`
+    ? hasCapturedSteps
+      ? `Snapdoc is saving this capture and generating captions${captionSource ? ` with ${captionSource}` : ''}. The editor opens automatically when it is ready.`
+      : `Snapdoc is wrapping up this capture${captionSource ? ` and generating captions with ${captionSource}` : ''}. The editor opens automatically when it is ready.`
     : isCapturing
       ? TRUST_CAPTURE_SUMMARY
-    : 'Start a new capture and Snapdoc will begin counting steps from zero.';
+      : 'Start a new capture and Snapdoc will begin counting steps from zero.';
 
   return (
     <div className="rounded-[28px] bg-white p-6 shadow-sm ring-1 ring-gray-200">

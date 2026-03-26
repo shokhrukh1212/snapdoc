@@ -98,5 +98,3 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) =
 
   return true;
 });
-
-console.log('[Snapdoc] Offscreen document loaded');

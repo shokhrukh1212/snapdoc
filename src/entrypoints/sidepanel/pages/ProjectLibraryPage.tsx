@@ -8,7 +8,6 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EmptyState } from '../components/EmptyState';
 import { NavHeader } from '../components/NavHeader';
 import { ProjectCard } from '../components/ProjectCard';
-import { Toast } from '../components/Toast';
 import { useNavigation } from '../context/NavigationContext';
 import { useProjects } from '../hooks/useProjects';
 import { useToast } from '../hooks/useToast';
@@ -16,7 +15,7 @@ import { useToast } from '../hooks/useToast';
 export function ProjectLibraryPage() {
   const { navigateTo } = useNavigation();
   const { projects, loading, deleteProject } = useProjects();
-  const { toast, showToast, dismissToast } = useToast();
+  const toast = useToast();
   const [storageUsage, setStorageUsage] = useState<StorageUsageSummary | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [pendingDelete, setPendingDelete] = useState<SnapdocProject | null>(null);
@@ -27,14 +26,9 @@ export function ProjectLibraryPage() {
 
   async function handleDelete(project: SnapdocProject): Promise<void> {
     await deleteProject(project.id);
-    showToast({
-      message: `Deleted "${project.name}"`,
-      action: {
-        label: 'Undo',
-        onAction: () => {
-          void saveProject(project);
-          dismissToast();
-        },
+    toast.action(`Deleted "${project.name}"`, {
+      undo: () => {
+        void saveProject(project);
       },
     });
   }
@@ -172,8 +166,6 @@ export function ProjectLibraryPage() {
           </div>
         )}
       </div>
-
-      {toast ? <Toast {...toast} onDismiss={dismissToast} /> : null}
       <ConfirmDialog
         open={pendingDelete !== null}
         title="Delete this guide?"

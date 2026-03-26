@@ -18,6 +18,12 @@ export interface ParentContext {
   textSnippet: string | null;
 }
 
+export interface CaptureViewport {
+  width: number;
+  height: number;
+  devicePixelRatio: number;
+}
+
 export interface StepElementMetadata {
   tagName: string;
   id: string | null;
@@ -36,13 +42,17 @@ export interface CapturedStep {
   url: string;
   pageTitle: string;
   timestamp: number;
-  stepType: 'click' | 'input' | 'navigate';
+  stepType: 'click' | 'input' | 'navigate' | 'scroll' | 'select';
   selector: string;
   elementMetadata: StepElementMetadata;
   screenshotDataUrl: string | null;
   croppedScreenshotDataUrl: string | null;
   caption: string | null;
   userEditedCaption: string | null;
+  userEditedStepType: 'click' | 'input' | 'navigate' | 'scroll' | 'select' | null;
+  userEditedTargetElement: string | null;
+  userNotes: string | null;
+  captureViewport: CaptureViewport | null;
   annotationApplied: boolean;
 }
 

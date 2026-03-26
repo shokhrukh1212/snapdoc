@@ -1,0 +1,63 @@
+import type { CapturedStep } from '../types/step';
+
+function normalize(value: string | null | undefined): string | null {
+  const normalized = value?.replace(/\s+/g, ' ').trim();
+  return normalized ? normalized : null;
+}
+
+export function isManualStep(step: CapturedStep): boolean {
+  return step.selector.trim().length === 0;
+}
+
+export function getDefaultTargetElement(step: CapturedStep): string {
+  const candidates = [
+    step.elementMetadata.ariaLabel,
+    step.elementMetadata.innerText,
+    step.elementMetadata.placeholder,
+    step.elementMetadata.dataTestId,
+  ];
+
+  for (const candidate of candidates) {
+    const normalized = normalize(candidate);
+    if (normalized) {
+      return normalized;
+    }
+  }
+
+  if (isManualStep(step)) {
+    return '';
+  }
+
+  const pageTitle = normalize(step.pageTitle);
+  if (pageTitle) {
+    return pageTitle;
+  }
+
+  return 'selected element';
+}
+
+export function getResolvedStepType(step: CapturedStep): CapturedStep['stepType'] {
+  return step.userEditedStepType ?? step.stepType;
+}
+
+export function getResolvedTargetElement(step: CapturedStep): string {
+  return normalize(step.userEditedTargetElement) ?? getDefaultTargetElement(step);
+}
+
+export function getResolvedCaption(step: CapturedStep): string {
+  if (isManualStep(step)) {
+    return normalize(step.userEditedCaption) ?? normalize(step.caption) ?? '';
+  }
+
+  return (
+    normalize(step.userEditedCaption) ??
+    normalize(step.caption) ??
+    normalize(step.elementMetadata.ariaLabel) ??
+    normalize(step.elementMetadata.innerText) ??
+    `Step ${step.index + 1}: ${getResolvedTargetElement(step)}`
+  );
+}
+
+export function getResolvedNotes(step: CapturedStep): string {
+  return normalize(step.userNotes) ?? '';
+}

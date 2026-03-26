@@ -1,97 +1,219 @@
-# Phase 10: QA Repair Pass
+# Phase 10: Audit Fixes Implementation
 
 ## Context
 
-Phase 10 is a controlled repair pass driven by:
-- `snapdoc_audit.md`
-- `snapdoc_steps_test.md`
-- `snapdoc_steps_test_formatted.md`
+Phase 10 is a targeted repair pass for the three unresolved issues documented in `tasks/phase_10_audit_implementation.md`.
 
-This phase is not a redesign. The goal is to repair confirmed launch-readiness defects in the Chrome MV3 extension while preserving the existing architecture:
-- side panel as launcher
-- full-page editor as the main product surface
-- Markdown and Notion as the only export targets in scope
+This phase keeps the current Chrome MV3 architecture intact:
+- service worker in `src/entrypoints/background.ts`
+- side panel React app in `src/entrypoints/sidepanel/*`
+- full-page editor React app in `src/entrypoints/editor/*`
+- storage-backed synchronization via WXT storage helpers and `chrome.storage`
 
-Implementation proceeds one issue at a time. After each fix, stop for manual QA before continuing.
+This is not a redesign. The goal is to ship production-safe fixes for:
+- B1: capture badge visibility during active recording
+- B2: stale export status in the side panel project library
+- B3: incorrect `Preparing 0 captured steps` finalization UI
+- B4: capture panel flash caused by per-click processing state
+- B5: onboarding explanation card hydration flash
 
-## Fix 1: Capture-session lifecycle reset
+## Scope
 
-### Goal
+### B1: REC Badge And Recording Icon Sync
 
-Remove stale capture state that leaks across sessions and pages:
-- `New Capture` should always open a fresh capture state
-- `Captured N steps` should not persist after stopping capture
-- recent captured actions should not appear on unrelated pages after capture ends
-- the post-stop capture surface should look like a fresh launcher, not a partially active session
+**Goal**
 
-### Files
+Make the capture indicator visible across tabs for the full duration of an active capture.
+
+**Files**
 
 - `src/entrypoints/background.ts`
+
+**Implementation steps**
+
+1. Simplify `syncCaptureBadge()` so it uses the global action badge state instead of iterating all tabs.
+2. Remove per-tab badge and title overrides that clear the badge on non-capture tabs.
+3. Add `chrome.action.setIcon()` calls so the toolbar icon swaps to the recording variant while capture is active and returns to the default icon when capture stops.
+4. Keep the existing action title updates aligned with the active/idle capture states.
+5. Explicitly overwrite any stale per-tab action state on all open tabs so older empty badge overrides cannot suppress `REC`.
+
+**File contents to change**
+
+- `syncCaptureBadge()` should:
+  - compute `isActive` from session status
+  - set the global badge background color
+  - set the global badge text to `REC` or empty
+  - set the global action title
+  - set the global action icon to `icon-rec-*` when active and `icon-*` when idle
+  - apply the same badge/title/icon state to all currently open tabs to clear stale per-tab overrides
+
+### B2: Live Export Status Refresh In The Side Panel
+
+**Goal**
+
+Ensure the project library reflects `exported` status changes as soon as the editor writes them to storage.
+
+**Files**
+
+- `src/entrypoints/sidepanel/hooks/useProjects.ts`
+
+**Implementation steps**
+
+1. Keep the existing `projectIndexItem.watch()` listener for add/remove events.
+2. Replace the fragile storage change key check with a helper that accepts both prefixed and unprefixed project keys.
+3. Refresh projects when either `projectIndex` or any `project:<id>` item changes in local storage.
+4. Keep the hook API unchanged so the editor and side panel continue using the same hook.
+
+**File contents to change**
+
+- Add a local helper that treats all of the following as relevant:
+  - `local:projectIndex`
+  - `projectIndex`
+  - `local:project:<id>`
+  - `project:<id>`
+- Use that helper inside the `browser.storage.onChanged` listener.
+
+### B3: Stable Finalization Step Count And Processing UI
+
+**Goal**
+
+Preserve the captured step count across the stop-capture transition so the UI never reports `0 captured steps` after a successful capture.
+
+**Files**
+
+- `src/entrypoints/sidepanel/hooks/useCaptureState.ts`
 - `src/entrypoints/sidepanel/pages/CapturePage.tsx`
 - `src/entrypoints/sidepanel/components/CaptureControls.tsx`
 
-### Implementation steps
+**Implementation steps**
 
-1. Update capture stop handling in the background worker.
-   - Persist the finished project if steps exist.
-   - Fully clear the active capture session after stop instead of leaving an idle session with old steps attached.
-   - Keep badge clearing and editor opening behavior unchanged.
+1. Add a finalization step-count snapshot in `useCaptureState`.
+2. Capture the current session step count before sending `STOP_CAPTURE`.
+3. Clear the snapshot when a new capture starts, when capture fully settles back to idle without a project, or when caption generation finishes/errors.
+4. Use the snapshot in `CapturePage` when the live capture session has already been cleared.
+5. Update `CaptureControls` copy so processing with zero steps falls back to a generic finalization message instead of rendering `Preparing 0 captured steps`.
+6. Keep the rest of the capture flow unchanged.
 
-2. Gate side-panel capture UI by active session state.
-   - Treat only `capturing` and `processing` as live capture states.
-   - When not actively capturing, do not render stale recent actions.
-   - When not actively capturing, render the status card as a ready state starting from zero.
+**File contents to change**
 
-3. Keep the change limited to capture-session lifecycle only.
-   - Do not change export, navigation, unsupported-page handling, or deletion flows in this fix.
+- `useCaptureState.ts`
+  - add `finalizedStepCount` state
+  - snapshot `session.steps.length` in `stopCapture()`
+  - reset the snapshot alongside finalization state cleanup paths
+- `CapturePage.tsx`
+  - read `finalizedStepCount` from the hook
+  - compute the displayed step count from the live session or the snapshot
+  - keep the processing card visible while finalization is active
+- `CaptureControls.tsx`
+  - show `Preparing N captured steps` only when `N > 0`
+  - otherwise show `Finalizing your guide`
 
-### Execution order
+### B4: Remove Per-Click Processing Flash From The Capture Panel
 
-1. Patch `background.ts` to clear the stored capture session on stop.
-2. Patch `CapturePage.tsx` to compute live actions only for active sessions.
-3. Patch `CaptureControls.tsx` to present a fresh idle state when no capture is active.
-4. Run a build verification to catch MV3/TypeScript regressions.
+**Goal**
 
-### Verification criteria
+Keep the side panel on the normal live-capture UI while individual clicks are being processed. Only show the finalization/loading UI after the user stops capture.
 
-- After stopping a capture, reopening the capture page shows a fresh ready state.
-- `Captured 3 steps` does not persist after stop.
-- Opening `New Capture` from the editor does not show prior session progress.
-- Navigating to unrelated pages does not show stale recent actions or stale step counts.
-- Existing capture flow still starts, counts steps, and opens the editor after stop.
+**Files**
 
-## Deferred Bugs
+- `src/entrypoints/sidepanel/pages/CapturePage.tsx`
+- `src/entrypoints/sidepanel/components/CaptureControls.tsx`
 
-### REC indicator not visible during active capture
+**Implementation steps**
 
-- Expected: the Chrome toolbar action should show a clear recording indicator during active capture, matching the Phase 9 audit and manual QA expectation.
-- Actual: the toolbar icon is present, but the `REC` badge is still not visibly rendered during capture on the tester's Chrome setup.
-- Investigation completed so far:
-  - explicit badge text sync was added in `src/entrypoints/background.ts`
-  - per-tab badge sync was added for the active capture tab
-  - manifest/action icons were added via `wxt.config.ts` and `public/icons/*`
-  - an alternate recording-state icon variant was also added
-- Current state: unresolved; likely requires Chrome-toolbar-specific investigation rather than more generic badge API changes.
+1. Stop treating `session.status === 'processing'` as a finalization/loading state during live capture.
+2. Continue treating both `capturing` and in-flight per-step `processing` as an active capture session for the main card.
+3. Restrict the "Saving your guide" UI to explicit finalization signals:
+   - local `isFinalizingCapture`
+   - caption generation lifecycle
+4. Keep the existing post-stop processing UI, because that state is useful while the editor and captions are being prepared.
 
-### Exported status does not refresh live in the side panel
+**File contents to change**
 
-- Expected: after a successful Markdown export, the guide badge should switch from `Draft` to `Exported` immediately.
-- Actual: the guide remains `Draft` until the extension UI is closed and reopened, at which point the badge shows `Exported`.
-- Likely cause: the library is not consistently refreshing from `local:project:<id>` updates after export, even though the exported status is eventually persisted.
-- Current state: deferred by request; keep this in the unresolved list and revisit after the remaining scheduled fixes.
+- `CapturePage.tsx`
+  - compute a stable live-capture state that includes per-step `processing`
+  - remove raw `session.status === 'processing'` from the secondary processing card trigger
+- `CaptureControls.tsx`
+  - derive `isCapturing` from the stable live-capture state, not only raw `capturing`
+  - derive `isProcessing` from finalization-only signals
+  - keep the Stop button and live step summary visible during per-click processing
 
-### Capture panel flashes and shows transient finalization UI
+### B5: Remove Onboarding Explanation Card Flash
 
-- Expected: the capture panel should transition smoothly during capture interactions and stop-processing, without visual flashing or brief contradictory states.
-- Actual:
-  - the side-panel UI visibly flashes when the user clicks or performs actions during capture
-  - after capture is stopped, the panel can briefly show a transient `Saving your guide` / `Preparing editor...` state and then remove it
-  - in the reported test, the panel showed `Preparing 0 captured steps` while the editor was already open, which reads as stale or incorrect state
-- Why this matters:
-  - the flashing makes the product feel unstable
-  - the transient processing card is easy to miss and does not build user trust
-  - the `0 captured steps` message during guide finalization is misleading when the user has clearly captured multiple steps
-- Likely cause:
-  - state transitions between background session storage, local side-panel finalization state, and caption-progress events are not synchronized tightly enough
-  - the side panel is re-rendering on intermediate state changes that should either be hidden or collapsed into one stable processing state
-- Current state: deferred by request; revisit as a dedicated UX/state-coordination bug rather than continuing piecemeal copy changes.
+**Goal**
+
+Prevent the capture onboarding/explanation card from rendering with the fallback value and then disappearing a split second later when the stored dismissal preference hydrates.
+
+**Files**
+
+- `src/entrypoints/sidepanel/hooks/useChromeStorage.ts`
+- `src/entrypoints/sidepanel/pages/CapturePage.tsx`
+
+**Implementation steps**
+
+1. Add a lightweight in-memory cache to `useChromeStorage` so remounts reuse the last known value instead of always starting from the fallback.
+2. Expose a hydration flag from `useChromeStorage` so screens can avoid rendering preference-sensitive UI before storage is ready.
+3. Use the hydration flag in `CapturePage` to defer the onboarding section until the preference has loaded.
+4. Keep the existing dismiss flow unchanged.
+
+**File contents to change**
+
+- `useChromeStorage.ts`
+  - cache values by storage item instance
+  - return `[value, setValue, isHydrated]`
+- `CapturePage.tsx`
+  - read the hydration flag for `captureOnboardingDismissedItem`
+  - only render the onboarding/reminder card after hydration
+
+## Execution Order
+
+1. Update `tasks/phase_10_implementation.md`.
+2. Patch `src/entrypoints/background.ts` for badge/icon synchronization.
+3. Patch `src/entrypoints/sidepanel/hooks/useProjects.ts` for reliable storage refresh.
+4. Patch `src/entrypoints/sidepanel/hooks/useCaptureState.ts` for finalization snapshots.
+5. Patch `src/entrypoints/sidepanel/pages/CapturePage.tsx` and `src/entrypoints/sidepanel/components/CaptureControls.tsx` to render the stable processing state.
+6. Patch `src/entrypoints/sidepanel/pages/CapturePage.tsx` and `src/entrypoints/sidepanel/components/CaptureControls.tsx` to keep per-click processing inside the normal capture UI.
+7. Patch `src/entrypoints/sidepanel/hooks/useChromeStorage.ts` and `src/entrypoints/sidepanel/pages/CapturePage.tsx` to remove the onboarding hydration flash.
+8. Run `npm run build` and fix any regressions before stopping.
+
+## Verification Criteria
+
+### B1
+
+- Start capture on one tab and switch to a different tab.
+- The Snapdoc action still shows the `REC` badge.
+- Stop capture and confirm the badge clears and the default icon returns.
+
+### B2
+
+- Export a project from the editor.
+- With the side panel already open, confirm the project status updates from `Draft` to `Exported` without reopening the extension.
+- Reopen the library and confirm the status remains correct.
+
+### B3
+
+- Capture multiple steps and stop capture.
+- Confirm the side panel shows the captured count during finalization instead of `0`.
+- Confirm the editor still opens automatically.
+- Confirm the processing state clears after caption generation completes or errors.
+
+### B4
+
+- Start capture and click multiple elements.
+- Confirm the side panel stays on the normal live capture UI while the step count updates.
+- Confirm there is no brief "Saving your guide" or "Preparing editor..." flash on each click.
+- Stop capture and confirm the finalization UI still appears after capture ends.
+
+### B5
+
+- Click `Don't show again` on the onboarding card.
+- Navigate away and return to the capture page.
+- Confirm the onboarding card does not appear for a frame and then disappear.
+- Confirm surrounding cards no longer jump because of the brief wrong render.
+
+### Regression checks
+
+- Start/stop capture still works.
+- Re-capture flow still clears the active session.
+- Export actions still succeed.
+- The project library still loads and sorts projects normally.

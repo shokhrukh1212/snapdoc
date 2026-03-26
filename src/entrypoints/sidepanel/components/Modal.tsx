@@ -45,7 +45,7 @@ export function Modal({
   }
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-gray-950/60 p-4">
+    <div className="snap-z-modal fixed inset-0 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[4px] transition-opacity duration-150 ease-in">
       <button
         type="button"
         aria-label="Close dialog"
@@ -55,15 +55,15 @@ export function Modal({
       <div
         role="dialog"
         aria-modal="true"
-        className={`relative z-10 w-full rounded-[28px] bg-white p-6 shadow-2xl ring-1 ring-black/5 ${SIZE_CLASSES[size]}`}
+        className={`relative z-10 w-full rounded-[24px] bg-white p-6 shadow-[0_24px_64px_rgba(0,0,0,0.18)] ring-1 ring-black/5 transition-all duration-200 ease-out ${SIZE_CLASSES[size]}`}
       >
         {(title || description) ? (
           <div className="mb-4">
             {title ? (
-              <h2 className="text-lg font-semibold text-gray-950">{title}</h2>
+              <h2 className="snap-type-guide-title">{title}</h2>
             ) : null}
             {description ? (
-              <p className="mt-2 text-sm leading-6 text-gray-600">{description}</p>
+              <p className="mt-2 text-[13px] leading-5 text-[var(--snapdoc-text-secondary)]">{description}</p>
             ) : null}
           </div>
         ) : null}

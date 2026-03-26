@@ -40,7 +40,7 @@ export function ScreenshotLightbox({
 
   const currentStep = steps[currentIndex];
   const imageUrl =
-    currentStep?.croppedScreenshotDataUrl ?? currentStep?.screenshotDataUrl ?? null;
+    currentStep?.screenshotDataUrl ?? currentStep?.croppedScreenshotDataUrl ?? null;
 
   return (
     <Modal
@@ -59,7 +59,7 @@ export function ScreenshotLightbox({
               className="max-h-[70vh] w-full object-contain"
             />
           ) : (
-            <div className="flex min-h-[320px] items-center justify-center text-sm text-gray-500">
+            <div className="flex min-h-[320px] items-center justify-center text-[13px] text-[var(--snapdoc-text-secondary)]">
               Screenshot unavailable
             </div>
           )}
@@ -72,11 +72,11 @@ export function ScreenshotLightbox({
               onNavigate(Math.max(0, currentIndex - 1));
             }}
             disabled={currentIndex === 0}
-            className="rounded-2xl border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:text-gray-400"
+            className="snap-focus-ring snap-ghost-button rounded-xl border border-[var(--snapdoc-border)] px-4 py-2 text-[13px] font-medium text-[#525252] disabled:cursor-not-allowed disabled:text-[var(--snapdoc-text-muted)]"
           >
             Previous
           </button>
-          <p className="text-sm text-gray-500">
+          <p className="snap-type-url">
             {currentIndex + 1} of {steps.length}
           </p>
           <button
@@ -85,7 +85,7 @@ export function ScreenshotLightbox({
               onNavigate(Math.min(steps.length - 1, currentIndex + 1));
             }}
             disabled={currentIndex >= steps.length - 1}
-            className="rounded-2xl border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:text-gray-400"
+            className="snap-focus-ring snap-ghost-button rounded-xl border border-[var(--snapdoc-border)] px-4 py-2 text-[13px] font-medium text-[#525252] disabled:cursor-not-allowed disabled:text-[var(--snapdoc-text-muted)]"
           >
             Next
           </button>
