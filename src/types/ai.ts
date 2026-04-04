@@ -11,6 +11,12 @@ export interface StepPromptData {
   placeholder: string | null;
   selector: string;
   parentContext: StepElementMetadata['parentContext'];
+  /** For checkbox/radio: the input type */
+  inputType?: string | null;
+  /** For checkbox/radio: whether checked after interaction */
+  checked?: boolean | null;
+  /** For checkbox/radio: the human-readable label */
+  associatedLabel?: string | null;
 }
 
 export interface CaptionResponse {

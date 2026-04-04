@@ -25,7 +25,7 @@ export type StepCardActionType =
   | 'scroll'
   | 'select';
 
-export type StepCardStatus = 'unchanged' | 'updated' | 'new' | 'deleted';
+export type StepCardStatus = 'unchanged' | 'updated' | 'deleted';
 
 export interface StepCardAnnotationBounds {
   x: number;
@@ -118,7 +118,6 @@ const STATUS_DOT_STYLES: Record<
   string
 > = {
   updated: 'bg-amber-400',
-  new: 'bg-emerald-500',
 };
 
 function GripIcon() {

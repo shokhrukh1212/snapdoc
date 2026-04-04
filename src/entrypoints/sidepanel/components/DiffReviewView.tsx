@@ -422,63 +422,6 @@ export function DiffReviewView({
             );
           }
 
-          if (item.status === 'new') {
-            return (
-              <article
-                key={item.id}
-                ref={(element) => {
-                  cardRefs.current.set(item.stepId, element);
-                }}
-                className={`rounded-[16px] border border-emerald-200 bg-white shadow-[var(--snapdoc-shadow-card)] ${
-                  isSelected ? 'outline outline-2 outline-offset-2 outline-blue-600' : ''
-                }`}
-              >
-                <div className="flex">
-                  <span className="w-[3px] shrink-0 rounded-l-[16px] bg-emerald-500" />
-                  <div className="flex-1 space-y-4 p-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2">
-                        <p className="text-[13px] font-semibold text-[var(--snapdoc-text-primary)]">
-                          New Step
-                        </p>
-                        <span className="inline-flex h-6 items-center rounded-full bg-emerald-100 px-2 text-[11px] font-medium uppercase tracking-[0.05em] text-emerald-700">
-                          New Step
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onAccept(item.stepId);
-                          }}
-                          className="snap-focus-ring rounded-xl bg-emerald-600 px-3 py-2 text-[13px] font-semibold text-white transition hover:bg-emerald-700"
-                        >
-                          Include
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onReject(item.stepId);
-                          }}
-                          className="snap-focus-ring rounded-xl bg-gray-200 px-3 py-2 text-[13px] font-semibold text-[#525252] transition hover:bg-gray-300"
-                        >
-                          Skip
-                        </button>
-                      </div>
-                    </div>
-
-                    <DiffPane
-                      label="After"
-                      imageUrl={getImageUrl(item, 'after')}
-                      tintClassName="border-emerald-200 bg-emerald-50/70"
-                      caption={afterCaption}
-                    />
-                  </div>
-                </div>
-              </article>
-            );
-          }
-
           return (
             <article
               key={item.id}

@@ -12,6 +12,7 @@ export interface DiffDiagnostics {
   currentPageTop: number | null;
   originalPageLeft: number | null;
   currentPageLeft: number | null;
+  matchMethod: 'selector' | 'testid' | 'aria' | 'text' | null;
 }
 
 export type DiffStepStatus =
@@ -25,6 +26,8 @@ export interface DiffCheckInput {
   selector: string;
   originalText: string | null;
   originalTagName: string | null;
+  originalDataTestId: string | null;
+  originalAriaLabel: string | null;
   originalBoundingRect: {
     top: number;
     left: number;
@@ -64,14 +67,12 @@ export interface WordDiffPart {
   text: string;
 }
 
-export type DiffReviewStatus = 'unchanged' | 'changed' | 'new' | 'deleted';
+export type DiffReviewStatus = 'unchanged' | 'changed' | 'deleted';
 
 export type DiffReviewDecision =
   | 'pending'
   | 'accepted'
   | 'rejected'
-  | 'included'
-  | 'skipped'
   | 'kept'
   | 'removed';
 
@@ -83,7 +84,6 @@ export interface DiffReviewItem {
   after?: import('./step').CapturedStep;
   captionDiff: WordDiffPart[];
   reviewDecision: DiffReviewDecision;
-  insertAfterStepId?: string | null;
 }
 
 export interface DiffReviewSummary {

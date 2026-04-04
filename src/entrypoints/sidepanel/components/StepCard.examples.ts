@@ -49,7 +49,7 @@ export const stepCardExamples: StepCardStep[] = [
     thumbnailAnnotationBounds: { x: 10, y: 44, width: 28, height: 32 },
     detailAnnotationBounds: { x: 10, y: 44, width: 28, height: 32 },
     hasFullScreenshot: true,
-    status: 'new',
+    status: 'updated',
   },
   {
     id: 'asana-3',

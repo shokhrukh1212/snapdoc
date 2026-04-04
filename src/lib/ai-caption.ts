@@ -79,6 +79,9 @@ function toStepPromptData(step: CapturedStep): StepPromptData {
     placeholder: step.elementMetadata.placeholder,
     selector: step.selector,
     parentContext: step.elementMetadata.parentContext,
+    inputType: step.elementMetadata.inputType,
+    checked: step.elementMetadata.checked,
+    associatedLabel: step.elementMetadata.associatedLabel,
   };
 }
 
@@ -117,6 +120,22 @@ function buildUserMessage(stepsData: StepPromptData[]): string {
       `  Page title: ${step.pageTitle}`,
       `  Element tag (for context only, do not mention it): ${step.tagName}`,
     ];
+
+    // For checkbox/radio, provide explicit context so the AI generates
+    // the right caption (e.g. "Check Send weekly summary") instead of
+    // falling back to nearby element text.
+    if (step.inputType === 'checkbox' || step.inputType === 'radio') {
+      const verb =
+        step.inputType === 'radio'
+          ? 'Select'
+          : step.checked
+            ? 'Check'
+            : 'Uncheck';
+      parts.push(`  Action: ${verb}`);
+      if (step.associatedLabel) {
+        parts.push(`  Label: "${step.associatedLabel}"`);
+      }
+    }
 
     if (step.innerText) {
       parts.push(`  Text: "${step.innerText}"`);
