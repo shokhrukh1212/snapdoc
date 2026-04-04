@@ -34,6 +34,12 @@ export interface StepElementMetadata {
   dataTestId: string | null;
   boundingRect: BoundingRect;
   parentContext: ParentContext | null;
+  /** For <input> elements: the input type (checkbox, radio, text, etc.) */
+  inputType?: string | null;
+  /** For checkbox/radio: the checked state AFTER the user interaction */
+  checked?: boolean | null;
+  /** Human-readable label text from the associated <label> or aria-label */
+  associatedLabel?: string | null;
 }
 
 export interface CapturedStep {

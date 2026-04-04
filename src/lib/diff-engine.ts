@@ -9,6 +9,7 @@ import type { CapturedStep, SnapdocProject } from '../types/step';
 const PAGE_LOAD_TIMEOUT_MS = 15_000;
 const POST_LOAD_DELAY_MS = 1_000;
 const POSITION_THRESHOLD_PX = 50;
+const HORIZONTAL_POSITION_THRESHOLD_PX = 100;
 const LOGIN_WALL_THRESHOLD = 0.5;
 
 function isErrorPageUrl(url: string | undefined): boolean {
@@ -80,6 +81,7 @@ function delay(ms: number): Promise<void> {
 function injectedDiffCheck(
   steps: DiffCheckInput[],
   positionThreshold: number,
+  horizontalPositionThreshold: number,
 ): DiffCheckOutput[] {
   const shadowSelectorSeparator = ' >>> ';
   const MAX_TEXT_LENGTH = 200;
@@ -99,7 +101,7 @@ function injectedDiffCheck(
     return normalized ? normalized.slice(0, MAX_HTML_LENGTH) : null;
   };
 
-  const findElement = (selector: string): Element | null => {
+  const findElementBySelector = (selector: string): Element | null => {
     try {
       if (!selector.includes(shadowSelectorSeparator)) {
         return document.querySelector(selector);
@@ -136,6 +138,77 @@ function injectedDiffCheck(
     return matches[0] ?? null;
   };
 
+  const findElementWithFallback = (
+    step: DiffCheckInput,
+  ): { element: Element; matchMethod: 'selector' | 'testid' | 'aria' | 'text' } | null => {
+    const primary = findElementBySelector(step.selector);
+    if (primary) {
+      return { element: primary, matchMethod: 'selector' };
+    }
+
+    if (step.originalDataTestId) {
+      try {
+        const byTestId = document.querySelector(
+          `[data-testid="${step.originalDataTestId.replace(/"/g, '\\"')}"]`,
+        );
+        if (byTestId) {
+          return { element: byTestId, matchMethod: 'testid' };
+        }
+      } catch {
+        // ignore invalid selector
+      }
+    }
+
+    if (step.originalAriaLabel) {
+      try {
+        const tag = step.originalTagName ?? '';
+        const escaped = step.originalAriaLabel.replace(/"/g, '\\"');
+        const byAria =
+          document.querySelector(`${tag}[aria-label="${escaped}"]`) ??
+          document.querySelector(`[aria-label="${escaped}"]`);
+        if (byAria) {
+          return { element: byAria, matchMethod: 'aria' };
+        }
+      } catch {
+        // ignore invalid selector
+      }
+    }
+
+    if (step.originalText && step.originalTagName) {
+      const normalizedTarget = normalizeText(step.originalText);
+      if (normalizedTarget) {
+        const candidates = Array.from(
+          document.querySelectorAll(step.originalTagName),
+        );
+        const originalPageTop =
+          step.originalBoundingRect.pageTop ?? step.originalBoundingRect.top;
+        let bestMatch: Element | null = null;
+        let bestDistance = Infinity;
+
+        for (const candidate of candidates) {
+          const candidateText = normalizeText(
+            (candidate as HTMLElement).innerText ?? candidate.textContent,
+          );
+          if (candidateText === normalizedTarget) {
+            const rect = candidate.getBoundingClientRect();
+            const pageTop = rect.top + window.scrollY;
+            const distance = Math.abs(pageTop - originalPageTop);
+            if (distance < bestDistance) {
+              bestDistance = distance;
+              bestMatch = candidate;
+            }
+          }
+        }
+
+        if (bestMatch) {
+          return { element: bestMatch, matchMethod: 'text' };
+        }
+      }
+    }
+
+    return null;
+  };
+
   return steps.map((step) => {
     const baseDiagnostics = {
       selector: step.selector,
@@ -151,12 +224,13 @@ function injectedDiffCheck(
       currentPageTop: null,
       originalPageLeft: step.originalBoundingRect.pageLeft ?? null,
       currentPageLeft: null,
+      matchMethod: null,
     };
 
     try {
-      const element = findElement(step.selector);
+      const found = findElementWithFallback(step);
 
-      if (!(element instanceof HTMLElement)) {
+      if (!found || !(found.element instanceof HTMLElement)) {
         console.debug('[Snapdoc] Diff check selector missing', baseDiagnostics);
         return {
           stepId: step.stepId,
@@ -166,6 +240,7 @@ function injectedDiffCheck(
         };
       }
 
+      const { element, matchMethod } = found;
       const matchedTagName = element.tagName.toLowerCase();
       const currentText = normalizeText(element.innerText ?? element.textContent) ?? '';
       const rect = element.getBoundingClientRect();
@@ -180,20 +255,16 @@ function injectedDiffCheck(
         currentLeft: rect.left,
         currentPageTop,
         currentPageLeft,
+        matchMethod,
       };
 
       console.debug('[Snapdoc] Diff check element match', diagnostics);
 
-      if (step.originalTagName && matchedTagName !== step.originalTagName) {
-        return {
-          stepId: step.stepId,
-          status: 'missing',
-          details: `Element changed from ${step.originalTagName} to ${matchedTagName}`,
-          diagnostics,
-        };
-      }
-
       const changes: string[] = [];
+
+      if (step.originalTagName && matchedTagName !== step.originalTagName) {
+        changes.push(`Tag changed from ${step.originalTagName} to ${matchedTagName}`);
+      }
       const originalText = normalizeText(step.originalText) ?? '';
 
       if (currentText !== originalText) {
@@ -206,9 +277,13 @@ function injectedDiffCheck(
         step.originalBoundingRect.pageTop ?? step.originalBoundingRect.top;
       const topDelta = Math.abs(currentPageTop - originalPageTop);
 
-      if (topDelta > positionThreshold) {
+      const originalPageLeft =
+        step.originalBoundingRect.pageLeft ?? step.originalBoundingRect.left;
+      const leftDelta = Math.abs(currentPageLeft - originalPageLeft);
+
+      if (topDelta > positionThreshold || leftDelta > horizontalPositionThreshold) {
         changes.push(
-          `Moved from (${Math.round(step.originalBoundingRect.left)}, ${Math.round(originalPageTop)}) to (${Math.round(currentPageLeft)}, ${Math.round(currentPageTop)})`,
+          `Moved from (${Math.round(originalPageLeft)}, ${Math.round(originalPageTop)}) to (${Math.round(currentPageLeft)}, ${Math.round(currentPageTop)})`,
         );
       }
 
@@ -264,6 +339,8 @@ async function checkStepsOnUrl(
       selector: step.selector,
       originalText: step.elementMetadata.innerText,
       originalTagName: step.elementMetadata.tagName,
+      originalDataTestId: step.elementMetadata.dataTestId,
+      originalAriaLabel: step.elementMetadata.ariaLabel,
       originalBoundingRect: {
         top: step.elementMetadata.boundingRect.top,
         left: step.elementMetadata.boundingRect.left,
@@ -277,7 +354,7 @@ async function checkStepsOnUrl(
     const injectionResults = await chrome.scripting.executeScript({
       target: { tabId },
       func: injectedDiffCheck,
-      args: [inputs, POSITION_THRESHOLD_PX],
+      args: [inputs, POSITION_THRESHOLD_PX, HORIZONTAL_POSITION_THRESHOLD_PX],
     });
 
     const outputs = (injectionResults[0]?.result ?? []) as DiffCheckOutput[];
@@ -292,7 +369,10 @@ async function checkStepsOnUrl(
         ...outputs.map((result) => ({
           stepId: result.stepId,
           status: result.status,
-          details: possibleLoginWall ? 'Page may require login' : result.details,
+          details:
+            possibleLoginWall && result.status === 'missing'
+              ? 'Page may require login'
+              : result.details,
           diagnostics: result.diagnostics,
         })),
         ...manualSteps.map((step) => ({

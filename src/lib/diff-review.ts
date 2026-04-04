@@ -219,8 +219,6 @@ export function getAcceptDecision(status: DiffReviewItem['status']): DiffReviewD
   switch (status) {
     case 'changed':
       return 'accepted';
-    case 'new':
-      return 'included';
     case 'deleted':
       return 'removed';
     case 'unchanged':
@@ -233,8 +231,6 @@ export function getRejectDecision(status: DiffReviewItem['status']): DiffReviewD
   switch (status) {
     case 'changed':
       return 'rejected';
-    case 'new':
-      return 'skipped';
     case 'deleted':
       return 'kept';
     case 'unchanged':
@@ -253,7 +249,7 @@ export function isReviewedItem(item: DiffReviewItem): boolean {
 
 export function buildDiffReviewSummary(items: DiffReviewItem[]): DiffReviewSummary {
   const reviewableItems = items.filter(isReviewableItem);
-  const originalGuideItems = items.filter((item) => item.status !== 'new');
+  const originalGuideItems = items;
 
   return {
     totalSteps: originalGuideItems.length,
@@ -362,9 +358,6 @@ export function applyReviewedDiffItems(
   items: DiffReviewItem[],
 ): CapturedStep[] {
   const itemMap = new Map(items.map((item) => [item.stepId, item]));
-  const pendingNewItems = items.filter(
-    (item) => item.status === 'new' && item.reviewDecision === 'included' && item.after,
-  );
   const nextSteps: CapturedStep[] = [];
 
   for (const step of steps) {
@@ -380,12 +373,6 @@ export function applyReviewedDiffItems(
       if (item.reviewDecision !== 'removed') {
         nextSteps.push(cloneStep(step));
       }
-    }
-
-    for (const newItem of pendingNewItems.filter(
-      (candidate) => candidate.insertAfterStepId === step.id,
-    )) {
-      nextSteps.push(cloneStep(newItem.after!));
     }
   }
 

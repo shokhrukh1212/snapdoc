@@ -42,6 +42,14 @@ const RECORDING_ACTION_ICON_PATH = {
 
 let isRecording = false;
 
+/**
+ * Promise queue that serializes step processing. Each processStep call
+ * chains onto the previous one so steps are processed (and persisted) in
+ * the exact order they were received — preventing out-of-order persistence
+ * and read-modify-write race conditions on session.steps.
+ */
+let stepProcessingQueue: Promise<void> = Promise.resolve();
+
 type ActionApiWithBadgeTextColor = typeof chrome.action & {
   setBadgeTextColor?: (details: { color: string }) => Promise<void>;
 };
@@ -635,6 +643,7 @@ export default defineBackground(() => {
       const activeTab = resolvedCaptureTab.tab;
       await ensureOriginPermission(activeTab);
 
+      stepProcessingQueue = Promise.resolve();
       await saveActiveSession(createCaptureSession(activeTab.id));
       await setRecordingState(true);
       await ensureCaptureScriptInjected(activeTab.id);
@@ -863,7 +872,11 @@ export default defineBackground(() => {
           return false;
         }
 
-        void (async () => {
+        // Chain onto the queue so steps are processed sequentially.
+        // This prevents out-of-order persistence and race conditions
+        // when multiple clicks arrive before the previous screenshot
+        // finishes.
+        stepProcessingQueue = stepProcessingQueue.then(async () => {
           await processStep(
             tabId,
             message.payload.step,
@@ -874,7 +887,9 @@ export default defineBackground(() => {
           if (session.recaptureMode) {
             await handleRecaptureComplete(session);
           }
-        })();
+        }).catch((error) => {
+          console.error("[Snapdoc] Step processing queue error:", error);
+        });
         return false;
       }
 
@@ -898,9 +913,95 @@ export default defineBackground(() => {
         void handleStopRecapture();
         return false;
 
-      case "NAVIGATION_DETECTED":
-        console.debug("[Snapdoc] Navigation detected", message.payload);
+      case "NAVIGATION_DETECTED": {
+        const tabId = sender.tab?.id;
+        if (typeof tabId !== "number") {
+          return false;
+        }
+
+        stepProcessingQueue = stepProcessingQueue.then(async () => {
+          const session = await getActiveSession();
+          if (
+            session.status !== "capturing" ||
+            session.activeTabId !== tabId ||
+            session.recaptureMode
+          ) {
+            return;
+          }
+
+          const { url, title, timestamp } = message.payload;
+          const step: CapturedStep = {
+            id: crypto.randomUUID(),
+            index: session.steps.length,
+            url,
+            pageTitle: title,
+            timestamp,
+            stepType: "navigate",
+            selector: "",
+            elementMetadata: {
+              tagName: "body",
+              id: null,
+              classList: [],
+              ariaLabel: null,
+              innerText: null,
+              placeholder: null,
+              dataTestId: null,
+              boundingRect: {
+                top: 0,
+                left: 0,
+                width: 0,
+                height: 0,
+                right: 0,
+                bottom: 0,
+              },
+              parentContext: null,
+            },
+            screenshotDataUrl: null,
+            croppedScreenshotDataUrl: null,
+            caption: null,
+            userEditedCaption: null,
+            userEditedStepType: null,
+            userEditedTargetElement: null,
+            userNotes: null,
+            captureViewport: null,
+            annotationApplied: false,
+          };
+
+          await saveActiveSession(
+            transitionCaptureSession(session, "processing")
+          );
+          await notifyCaptureStatus("processing");
+
+          try {
+            const tab = await chrome.tabs.get(tabId);
+            const screenshotDataUrl = await chrome.tabs.captureVisibleTab(
+              tab.windowId,
+              { format: "jpeg", quality: 85 }
+            );
+
+            const completedStep: CapturedStep = {
+              ...step,
+              screenshotDataUrl,
+            };
+
+            await persistStep(completedStep);
+          } catch (error) {
+            console.warn("[Snapdoc] Navigation screenshot failed", error);
+            await persistStep(step);
+          } finally {
+            const updatedSession = await getActiveSession();
+            if (updatedSession.status === "processing") {
+              await saveActiveSession(
+                transitionCaptureSession(updatedSession, "capturing")
+              );
+              await notifyCaptureStatus("capturing");
+            }
+          }
+        }).catch((error) => {
+          console.error("[Snapdoc] Navigation step queue error:", error);
+        });
         return false;
+      }
 
       case "GENERATE_CAPTIONS":
         void generateAndApplyCaptions(message.payload.projectId);

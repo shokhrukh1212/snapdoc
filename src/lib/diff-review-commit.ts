@@ -42,10 +42,6 @@ export function countAppliedReviewItems(items: DiffReviewItem[]): number {
       return item.reviewDecision === 'accepted';
     }
 
-    if (item.status === 'new') {
-      return item.reviewDecision === 'included';
-    }
-
     if (item.status === 'deleted') {
       return item.reviewDecision === 'removed';
     }

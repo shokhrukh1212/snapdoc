@@ -35,8 +35,16 @@ function inferStepType(target: Element): CapturedStep['stepType'] {
     return 'select';
   }
 
+  // Checkbox and radio inputs are click actions, not text-entry "input" actions
+  if (target instanceof HTMLInputElement) {
+    const inputType = target.type.toLowerCase();
+    if (inputType === 'checkbox' || inputType === 'radio') {
+      return 'click';
+    }
+    return 'input';
+  }
+
   if (
-    tagName === 'input' ||
     tagName === 'textarea' ||
     (target instanceof HTMLElement && target.isContentEditable)
   ) {
@@ -130,6 +138,9 @@ export function initializeSnapdocContent(): void {
   let captureActive = false;
   let stepIndex = 0;
   let navigationCleanup: (() => void) | null = null;
+  let lastCapturedAt = 0;
+  let lastCapturedSelector = '';
+  let lastCapturedElement: Element | null = null;
 
   const sendMessage = async (message: SnapdocMessage): Promise<void> => {
     try {
@@ -150,7 +161,36 @@ export function initializeSnapdocContent(): void {
     }
 
     const captureElement = resolveCaptureElement(target);
+    if (!captureElement) {
+      return;
+    }
+
     const selector = buildTargetSelector(captureElement);
+
+    const now = Date.now();
+    const timeSinceLastCapture = now - lastCapturedAt;
+    const sameElement = captureElement === lastCapturedElement;
+    const sameSelector = selector === lastCapturedSelector;
+    if (timeSinceLastCapture < 500 && (sameElement || sameSelector)) {
+      lastCapturedAt = now;
+      console.log(
+        '[Snapdoc:Capture] DEBOUNCE BLOCKED:',
+        selector,
+        timeSinceLastCapture + 'ms',
+        sameElement ? '(same element)' : '(same selector)',
+      );
+      return;
+    }
+    console.log(
+      '[Snapdoc:Capture] click passed debounce, capturing:',
+      selector,
+      '| timeSince:', timeSinceLastCapture + 'ms',
+      '| sameEl:', sameElement,
+      '| sameSel:', sameSelector,
+    );
+    lastCapturedAt = now;
+    lastCapturedSelector = selector;
+    lastCapturedElement = captureElement;
     const elementMetadata = extractElementMetadata(captureElement);
 
     const step: CapturedStep = {
@@ -207,6 +247,21 @@ export function initializeSnapdocContent(): void {
             target.addEventListener(type, listener, options);
           },
           (url, title) => {
+            // Suppress navigation events that are side effects of a captured
+            // click (e.g., clicking a nav link). The click step already
+            // documents the user's action; a separate navigation step would
+            // be a duplicate.
+            const timeSinceLastClick = Date.now() - lastCapturedAt;
+            if (lastCapturedAt > 0 && timeSinceLastClick < 1500) {
+              console.log(
+                '[Snapdoc:Capture] suppressed navigation step — click captured',
+                timeSinceLastClick,
+                'ms ago, url:',
+                url,
+              );
+              return;
+            }
+            console.log('[Snapdoc:Capture] navigation step captured (no recent click):', url);
             void sendMessage({
               type: 'NAVIGATION_DETECTED',
               payload: {
