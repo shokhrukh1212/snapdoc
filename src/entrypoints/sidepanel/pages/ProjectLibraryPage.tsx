@@ -50,7 +50,7 @@ export function ProjectLibraryPage() {
   }, [projects, searchQuery]);
 
   return (
-    <div className="flex min-h-screen flex-col bg-gray-50">
+    <div className="flex min-h-screen flex-col bg-[var(--snapdoc-page-bg)]">
       <NavHeader
         title="Snapdoc"
         rightAction={
@@ -59,17 +59,17 @@ export function ProjectLibraryPage() {
             onClick={() => {
               navigateTo('settings');
             }}
-            className="rounded-xl border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50"
+            className="snap-focus-ring snap-ghost-button rounded-lg border border-[var(--snapdoc-border)] px-3 py-1.5 text-[13px] font-medium text-[var(--snapdoc-text-secondary)]"
           >
             Settings
           </button>
         }
       />
 
-      <div className="flex-1 space-y-4 p-4">
-        <div className="rounded-[28px] bg-white p-5 shadow-sm ring-1 ring-gray-200">
-          <h2 className="text-base font-semibold text-gray-900">Guide library</h2>
-          <p className="mt-2 text-sm leading-6 text-gray-600">
+      <div className="flex-1 space-y-3 p-4">
+        <div className="rounded-[24px] border border-[var(--snapdoc-border)] bg-[var(--snapdoc-card-bg)] p-5 shadow-[var(--snapdoc-shadow-card)]">
+          <h2 className="snap-type-guide-title">Guide library</h2>
+          <p className="mt-2 text-[13px] text-[var(--snapdoc-text-secondary)]">
             Reopen any saved guide to edit or export it, or start a fresh capture
             for a new workflow.
           </p>
@@ -77,7 +77,7 @@ export function ProjectLibraryPage() {
 
         {storageUsage && storageUsage.level !== 'normal' ? (
           <div
-            className={`rounded-2xl border px-4 py-3 text-sm ${
+            className={`rounded-[16px] border px-4 py-3 text-[13px] ${
               storageUsage.level === 'critical'
                 ? 'border-red-200 bg-red-50 text-red-700'
                 : 'border-amber-200 bg-amber-50 text-amber-800'
@@ -93,12 +93,12 @@ export function ProjectLibraryPage() {
           onClick={() => {
             navigateTo('capture');
           }}
-          className="w-full rounded-3xl bg-gray-950 px-5 py-4 text-sm font-semibold text-white transition hover:bg-gray-800"
+          className="snap-focus-ring snap-primary-button w-full rounded-lg bg-[var(--snapdoc-accent)] px-4 py-3 text-[13px] font-semibold text-white"
         >
           New Capture
         </button>
 
-        <p className="px-1 text-sm text-gray-500">
+        <p className="snap-type-url px-1">
           Start a new guide. Snapdoc will open the capture flow and save the
           finished steps here.
         </p>
@@ -112,21 +112,21 @@ export function ProjectLibraryPage() {
               setSearchQuery(event.target.value);
             }}
             placeholder="Search guides by title or domain"
-            className="w-full rounded-2xl border border-gray-300 bg-white px-4 py-3 text-sm text-gray-900 outline-none transition focus:border-gray-900"
+            className="snap-focus-ring w-full rounded-lg border border-[var(--snapdoc-border)] bg-[var(--snapdoc-card-bg)] px-3.5 py-2.5 text-[13px] text-[var(--snapdoc-text-primary)] outline-none transition focus:border-[var(--snapdoc-border-hover)]"
           />
         </label>
 
         {!loading && filteredProjects.length > 0 ? (
           <div className="px-1">
-            <h3 className="text-sm font-semibold text-gray-900">Saved guides</h3>
-            <p className="mt-1 text-xs text-gray-500">
+            <h3 className="snap-type-toolbar text-[var(--snapdoc-text-primary)]">Saved guides</h3>
+            <p className="mt-1 snap-type-url">
               Click a guide to reopen it in the full-page editor.
             </p>
           </div>
         ) : null}
 
         {loading ? (
-          <div className="rounded-2xl bg-white px-4 py-6 text-sm text-gray-500 shadow-sm ring-1 ring-gray-200">
+          <div className="rounded-[24px] border border-[var(--snapdoc-border)] bg-[var(--snapdoc-card-bg)] px-4 py-6 text-[13px] text-[var(--snapdoc-text-secondary)] shadow-[var(--snapdoc-shadow-card)]">
             Loading projects...
           </div>
         ) : filteredProjects.length === 0 ? (
@@ -137,20 +137,19 @@ export function ProjectLibraryPage() {
                 ? 'Run your first capture and Snapdoc will build the guide library here.'
                 : 'Try a different title or domain search.'
             }
-            action={{
-              label: projects.length === 0 ? 'Start Capture' : 'Clear Search',
-              onClick: () => {
-                if (projects.length === 0) {
-                  navigateTo('capture');
-                  return;
-                }
-
-                setSearchQuery('');
-              },
-            }}
+            action={
+              projects.length === 0
+                ? {
+                    label: 'Start Capture',
+                    onClick: () => {
+                      navigateTo('capture');
+                    },
+                  }
+                : undefined
+            }
           />
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             {filteredProjects.map((project) => (
               <ProjectCard
                 key={project.id}

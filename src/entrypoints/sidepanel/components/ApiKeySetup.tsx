@@ -79,15 +79,15 @@ export function ApiKeySetup() {
   }
 
   return (
-    <section className="rounded-3xl bg-white p-5 shadow-sm ring-1 ring-gray-200">
-      <div className="space-y-2">
-        <h2 className="text-lg font-semibold text-gray-900">Claude API Key</h2>
-        <p className="text-sm leading-6 text-gray-600">{helperText}</p>
+    <section className="rounded-[24px] border border-[var(--snapdoc-border)] bg-[var(--snapdoc-card-bg)] p-5 shadow-[var(--snapdoc-shadow-card)]">
+      <div className="space-y-1.5">
+        <h2 className="snap-type-guide-title">Claude API Key</h2>
+        <p className="text-[13px] text-[var(--snapdoc-text-secondary)]">{helperText}</p>
       </div>
 
       <div className="mt-4 space-y-3">
         <label className="block">
-          <span className="mb-2 block text-sm font-medium text-gray-700">
+          <span className="mb-2 block snap-type-toolbar text-[var(--snapdoc-text-primary)]">
             API key
           </span>
           <div className="flex gap-2">
@@ -98,28 +98,28 @@ export function ApiKeySetup() {
                 setDraftKey(event.target.value);
               }}
               placeholder="sk-ant-..."
-              className="min-w-0 flex-1 rounded-2xl border border-gray-300 px-4 py-3 text-sm text-gray-900 outline-none transition focus:border-gray-950"
+              className="snap-focus-ring min-w-0 flex-1 rounded-lg border border-[var(--snapdoc-border)] bg-[var(--snapdoc-card-bg)] px-3 py-2.5 text-[13px] text-[var(--snapdoc-text-primary)] outline-none transition focus:border-[var(--snapdoc-border-hover)]"
             />
             <button
               type="button"
               onClick={() => {
                 setIsVisible((current) => !current);
               }}
-              className="rounded-2xl border border-gray-300 px-4 py-3 text-sm font-medium text-gray-700 transition hover:bg-gray-50"
+              className="snap-focus-ring snap-ghost-button rounded-lg border border-[var(--snapdoc-border)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--snapdoc-text-secondary)]"
             >
               {isVisible ? 'Hide' : 'Show'}
             </button>
           </div>
         </label>
 
-        <div className="flex flex-wrap gap-3">
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => {
               void handleSave();
             }}
             disabled={isSaving}
-            className="rounded-2xl bg-gray-950 px-4 py-3 text-sm font-medium text-white transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:bg-gray-400"
+            className="snap-focus-ring snap-primary-button rounded-lg bg-[var(--snapdoc-accent)] px-4 py-2.5 text-[13px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isSaving ? 'Validating...' : 'Validate & Save'}
           </button>
@@ -129,20 +129,20 @@ export function ApiKeySetup() {
             onClick={() => {
               void handleClear();
             }}
-            className="rounded-2xl border border-gray-300 px-4 py-3 text-sm font-medium text-gray-700 transition hover:bg-gray-50"
+            className="snap-focus-ring snap-ghost-button rounded-lg border border-[var(--snapdoc-border)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--snapdoc-text-secondary)]"
           >
             Clear Key
           </button>
         </div>
 
         {successMessage ? (
-          <div className="rounded-2xl bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+          <div className="rounded-[12px] bg-emerald-50 px-4 py-3 text-[13px] text-emerald-700">
             {successMessage}
           </div>
         ) : null}
 
         {errorMessage ? (
-          <div className="rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div className="rounded-[12px] bg-red-50 px-4 py-3 text-[13px] text-red-700">
             {errorMessage}
           </div>
         ) : null}

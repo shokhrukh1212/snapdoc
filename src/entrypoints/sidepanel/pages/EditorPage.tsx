@@ -740,6 +740,12 @@ export function EditorPage({
     skipNextPersistRef.current = true;
     dispatch({ type: 'load', steps: loadedProject?.steps ?? [] });
     setLoading(false);
+
+    // If any steps still have no AI caption, show skeletons immediately
+    // so there is no flash from fallback text → AI caption.
+    if (loadedProject?.steps.some((s) => s.caption === null)) {
+      setCaptionStatus((prev) => (prev === 'idle' ? 'generating' : prev));
+    }
   }, [projectId]);
 
   useEffect(() => {

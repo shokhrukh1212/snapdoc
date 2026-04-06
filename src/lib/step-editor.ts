@@ -12,6 +12,7 @@ export function isManualStep(step: CapturedStep): boolean {
 export function getDefaultTargetElement(step: CapturedStep): string {
   const candidates = [
     step.elementMetadata.ariaLabel,
+    step.elementMetadata.associatedLabel,
     step.elementMetadata.innerText,
     step.elementMetadata.placeholder,
     step.elementMetadata.dataTestId,
@@ -44,18 +45,24 @@ export function getResolvedTargetElement(step: CapturedStep): string {
   return normalize(step.userEditedTargetElement) ?? getDefaultTargetElement(step);
 }
 
+function lowercaseFirst(value: string): string {
+  return value ? value.charAt(0).toLowerCase() + value.slice(1) : value;
+}
+
 export function getResolvedCaption(step: CapturedStep): string {
   if (isManualStep(step)) {
-    return normalize(step.userEditedCaption) ?? normalize(step.caption) ?? '';
+    const raw = normalize(step.userEditedCaption) ?? normalize(step.caption) ?? '';
+    return lowercaseFirst(raw);
   }
 
-  return (
+  const raw =
     normalize(step.userEditedCaption) ??
     normalize(step.caption) ??
     normalize(step.elementMetadata.ariaLabel) ??
     normalize(step.elementMetadata.innerText) ??
-    `Step ${step.index + 1}: ${getResolvedTargetElement(step)}`
-  );
+    `Step ${step.index + 1}: ${getResolvedTargetElement(step)}`;
+
+  return lowercaseFirst(raw);
 }
 
 export function getResolvedNotes(step: CapturedStep): string {

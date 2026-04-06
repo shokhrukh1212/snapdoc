@@ -7,22 +7,22 @@ export function SettingsPage() {
   const manifest = browser.runtime.getManifest();
 
   return (
-    <div className="flex min-h-screen flex-col bg-gray-50">
+    <div className="flex min-h-screen flex-col bg-[var(--snapdoc-page-bg)]">
       <NavHeader title="Settings" showBack />
 
-      <div className="flex-1 space-y-4 p-4">
+      <div className="flex-1 space-y-3 p-4">
         <ApiKeySetup />
         <NotionAuthButton />
 
-        <section className="rounded-3xl bg-white p-5 shadow-sm ring-1 ring-gray-200">
-          <h2 className="text-lg font-semibold text-gray-900">
+        <section className="rounded-[24px] border border-[var(--snapdoc-border)] bg-[var(--snapdoc-card-bg)] p-5 shadow-[var(--snapdoc-shadow-card)]">
+          <h2 className="snap-type-guide-title">
             Privacy & Permissions
           </h2>
-          <div className="mt-3 space-y-2 text-sm leading-6 text-gray-600">
+          <div className="mt-3 space-y-2 text-[13px] leading-relaxed text-[var(--snapdoc-text-secondary)]">
             {TRUST_COPY_LINES.map((line) => (
               <p key={line}>{line}</p>
             ))}
-            <p className="pt-2">
+            <p className="pt-1">
               activeTab and tab access let Snapdoc capture the visible page you chose.
             </p>
             <p>Storage keeps your guides, screenshots, and settings on this browser.</p>
@@ -32,9 +32,9 @@ export function SettingsPage() {
           </div>
         </section>
 
-        <section className="rounded-3xl bg-white p-5 shadow-sm ring-1 ring-gray-200">
-          <h2 className="text-lg font-semibold text-gray-900">Extension Info</h2>
-          <div className="mt-3 space-y-2 text-sm leading-6 text-gray-600">
+        <section className="rounded-[24px] border border-[var(--snapdoc-border)] bg-[var(--snapdoc-card-bg)] p-5 shadow-[var(--snapdoc-shadow-card)]">
+          <h2 className="snap-type-guide-title">Extension Info</h2>
+          <div className="mt-3 space-y-2 text-[13px] leading-relaxed text-[var(--snapdoc-text-secondary)]">
             <p>Version: {manifest.version}</p>
             <p>Snapdoc captures browser workflows and turns them into step-by-step guides.</p>
           </div>

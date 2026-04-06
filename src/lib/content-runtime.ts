@@ -35,10 +35,12 @@ function inferStepType(target: Element): CapturedStep['stepType'] {
     return 'select';
   }
 
-  // Checkbox and radio inputs are click actions, not text-entry "input" actions
   if (target instanceof HTMLInputElement) {
     const inputType = target.type.toLowerCase();
-    if (inputType === 'checkbox' || inputType === 'radio') {
+    if (inputType === 'checkbox') {
+      return 'checkbox';
+    }
+    if (inputType === 'radio') {
       return 'click';
     }
     return 'input';
@@ -150,6 +152,82 @@ export function initializeSnapdocContent(): void {
     }
   };
 
+  const handleChange = (event: Event): void => {
+    if (!captureActive) {
+      return;
+    }
+
+    const target = event.target;
+    if (!(target instanceof HTMLSelectElement) || !target.isConnected) {
+      return;
+    }
+
+    const captureElement = resolveCaptureElement(target);
+    if (!(captureElement instanceof HTMLSelectElement)) {
+      return;
+    }
+
+    const selector = buildTargetSelector(captureElement);
+    const now = Date.now();
+    const timeSinceLastCapture = now - lastCapturedAt;
+    const sameElement = captureElement === lastCapturedElement;
+    const sameSelector = selector === lastCapturedSelector;
+    if (timeSinceLastCapture < 500 && (sameElement || sameSelector)) {
+      lastCapturedAt = now;
+      return;
+    }
+
+    lastCapturedAt = now;
+    lastCapturedSelector = selector;
+    lastCapturedElement = captureElement;
+
+    const elementMetadata = extractElementMetadata(captureElement);
+    // Override innerText with the selected option label so captions read
+    // "Selected Europe" instead of "Selected United States Europe APAC"
+    const selectedText =
+      captureElement.options[captureElement.selectedIndex]?.text?.trim() ||
+      captureElement.value;
+    const metadata = {
+      ...elementMetadata,
+      innerText: selectedText || elementMetadata.innerText,
+    };
+
+    const step: CapturedStep = {
+      id: crypto.randomUUID(),
+      index: stepIndex,
+      url: window.location.href,
+      pageTitle: document.title,
+      timestamp: Date.now(),
+      stepType: 'select',
+      selector,
+      elementMetadata: metadata,
+      screenshotDataUrl: null,
+      croppedScreenshotDataUrl: null,
+      caption: null,
+      userEditedCaption: null,
+      userEditedStepType: null,
+      userEditedTargetElement: null,
+      userNotes: null,
+      captureViewport: {
+        width: window.innerWidth,
+        height: window.innerHeight,
+        devicePixelRatio: window.devicePixelRatio,
+      },
+      annotationApplied: false,
+    };
+
+    stepIndex += 1;
+
+    void sendMessage({
+      type: 'CLICK_CAPTURED',
+      payload: {
+        tabId: 0,
+        step,
+        devicePixelRatio: window.devicePixelRatio,
+      },
+    });
+  };
+
   const handleClick = (event: MouseEvent): void => {
     if (!captureActive) {
       return;
@@ -162,6 +240,12 @@ export function initializeSnapdocContent(): void {
 
     const captureElement = resolveCaptureElement(target);
     if (!captureElement) {
+      return;
+    }
+
+    // <select> interactions are handled by handleChange so we get the actual
+    // selected value and avoid capturing two steps (open + close) per selection.
+    if (captureElement instanceof HTMLSelectElement) {
       return;
     }
 
@@ -308,5 +392,6 @@ export function initializeSnapdocContent(): void {
   };
 
   document.addEventListener('click', handleClick, { capture: true });
+  document.addEventListener('change', handleChange, { capture: true });
   browser.runtime.onMessage.addListener(handleMessage);
 }

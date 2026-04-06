@@ -226,6 +226,13 @@ export function EditorPage({
     setProject(loadedProject);
     projectRef.current = loadedProject;
     setLoading(false);
+
+    // If any steps still have no AI caption and we haven't received a
+    // CAPTION_PROGRESS message yet, show skeletons immediately so there
+    // is no flash from fallback text → AI caption.
+    if (loadedProject?.steps.some((s) => s.caption === null)) {
+      setCaptionStatus((prev) => (prev === 'idle' ? 'generating' : prev));
+    }
   }, [projectId]);
 
   useEffect(() => {
@@ -721,15 +728,15 @@ export function EditorPage({
           setShowRegenerateConfirm(true);
         }}
         onAddStep={handleAddStep}
-        checkForChangesDisabled={!projectId || project.steps.length === 0}
+        checkForChangesDisabled={!projectId || project.steps.length === 0 || editorMode !== 'steps'}
         isCheckingForChanges={isCheckingForChanges}
-        regenerateDisabled={project.steps.length === 0}
-        addStepDisabled={false}
+        regenerateDisabled={project.steps.length === 0 || editorMode !== 'steps'}
+        addStepDisabled={editorMode !== 'steps'}
         isRegeneratingCaptions={captionStatus === 'generating'}
         emptyStateAction={{
-          label: 'Start Capture',
+          label: 'Open Side Panel',
           onClick: () => {
-            navigateTo('capture');
+            navigateTo('library');
           },
         }}
         content={
@@ -804,7 +811,8 @@ export function EditorPage({
             project={project}
             triggerLabel="Export"
             exportingLabel="Exporting..."
-            triggerClassName="snap-focus-ring snap-primary-button inline-flex min-h-9 items-center justify-center rounded-lg bg-[#2563EB] px-4 text-[13px] font-semibold text-white"
+            disabled={project.steps.length === 0}
+            triggerClassName="snap-focus-ring snap-primary-button inline-flex min-h-9 items-center justify-center rounded-lg bg-[#2563EB] px-4 text-[13px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
             onExportMessage={(message, isError) => {
               if (isError) {
                 toast.error(`Export failed: ${message}`);

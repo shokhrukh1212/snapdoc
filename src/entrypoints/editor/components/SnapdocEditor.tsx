@@ -311,10 +311,9 @@ function SortableFullPageStepCard({
           onStepUpdate?.(stepId, patch);
         }}
         onToggleExpand={onToggleExpand}
-        onCollapse={onCollapse}
-        onOpenLightbox={onOpenLightbox}
-        onStartRecapture={() => undefined}
-        onReorder={() => undefined}
+            onCollapse={onCollapse}
+            onOpenLightbox={onOpenLightbox}
+            onReorder={() => undefined}
         autoFocusInstruction={autoFocusInstruction}
         onAutoFocusInstructionHandled={onAutoFocusInstructionHandled}
         showDropIndicatorBefore={showDropIndicatorBefore}
@@ -665,7 +664,7 @@ export function SnapdocEditor({
         ) : guide.steps.length === 0 ? (
           <EmptyState
             title="No steps captured yet"
-            description="Start a new capture to turn your workflow into a step-by-step guide."
+            description="Open the Snapdoc side panel and start a new capture to build your guide."
             action={emptyStateAction}
           />
         ) : (
@@ -734,7 +733,6 @@ export function SnapdocEditor({
                     onToggleExpand={() => undefined}
                     onCollapse={() => undefined}
                     onOpenLightbox={() => undefined}
-                    onStartRecapture={() => undefined}
                     onReorder={() => undefined}
                     showCaptionSkeleton={isRegeneratingCaptions}
                   />

@@ -57,29 +57,28 @@ interface ExportDialogProps {
 type ExportFormatConfig = {
   format: ExportFormat;
   label: string;
-  subtitle: string;
   availability: ExportFormatAvailability;
 };
 
-const FORMAT_CONFIGS: ExportFormatConfig[] = [
-  { format: 'notion', label: 'Notion', subtitle: 'Formatted page' },
-  { format: 'confluence', label: 'Confluence', subtitle: 'Wiki page' },
-  {
-    format: 'google-docs',
-    label: 'Google Docs',
-    subtitle: 'Document',
-  },
-  { format: 'markdown', label: 'Markdown', subtitle: '.md file' },
-  { format: 'pdf', label: 'PDF', subtitle: 'Download' },
-  {
-    format: 'powerpoint',
-    label: 'PowerPoint',
-    subtitle: '.pptx file',
-  },
+const ALL_FORMAT_CONFIGS: ExportFormatConfig[] = [
+  { format: 'notion', label: 'Notion' },
+  { format: 'markdown', label: 'Markdown' },
+  { format: 'pdf', label: 'PDF' },
+  { format: 'confluence', label: 'Confluence' },
+  { format: 'google-docs', label: 'Google Docs' },
+  { format: 'powerpoint', label: 'PowerPoint' },
 ].map((config) => ({
   ...config,
   availability: getExportFormatAvailability(config.format),
 }));
+
+const FORMAT_CONFIGS = ALL_FORMAT_CONFIGS.filter(
+  (config) => config.availability === 'available',
+);
+
+const COMING_SOON_LABELS = ALL_FORMAT_CONFIGS.filter(
+  (config) => config.availability === 'coming-soon',
+).map((config) => config.label);
 
 function CloseIcon() {
   return (
@@ -358,11 +357,7 @@ export function ExportDialog({
   }
 
   function handleFormatGridKeyDown(event: ReactKeyboardEvent<HTMLDivElement>): void {
-    const columns = 2;
-
     if (
-      event.key !== 'ArrowRight' &&
-      event.key !== 'ArrowLeft' &&
       event.key !== 'ArrowDown' &&
       event.key !== 'ArrowUp' &&
       event.key !== 'Enter'
@@ -380,37 +375,26 @@ export function ExportDialog({
       return;
     }
 
-    const rowLength = Math.ceil(FORMAT_CONFIGS.length / columns);
     let nextIndex = focusedIndex;
 
-    if (event.key === 'ArrowRight') {
+    if (event.key === 'ArrowDown') {
       nextIndex = Math.min(FORMAT_CONFIGS.length - 1, focusedIndex + 1);
-    } else if (event.key === 'ArrowLeft') {
-      nextIndex = Math.max(0, focusedIndex - 1);
-    } else if (event.key === 'ArrowDown') {
-      nextIndex = Math.min(FORMAT_CONFIGS.length - 1, focusedIndex + columns);
     } else if (event.key === 'ArrowUp') {
-      nextIndex = Math.max(0, focusedIndex - columns);
+      nextIndex = Math.max(0, focusedIndex - 1);
     }
 
-    if (nextIndex >= 0 && nextIndex < rowLength * columns) {
-      setFocusedIndex(nextIndex);
-      formatButtonRefs.current[nextIndex]?.focus();
-    }
+    setFocusedIndex(nextIndex);
+    formatButtonRefs.current[nextIndex]?.focus();
   }
 
   const successLabel = successResult
     ? `Exported to ${formatSuccessLabel(value.selectedFormat)}`
     : null;
 
-  const isComingSoonFormat = selectedFormatConfig.availability === 'coming-soon';
   const isExportDisabled =
     exporting ||
-    isComingSoonFormat ||
     (value.selectedFormat === 'notion' && !value.notionParentPageId);
-  const actionLabel = isComingSoonFormat
-    ? 'Coming Soon'
-    : `Export to ${selectedFormatConfig.label}`;
+  const actionLabel = `Export to ${selectedFormatConfig?.label ?? 'Guide'}`;
   const handlePrimaryActionClick = isExportDisabled
     ? undefined
     : () => {
@@ -466,11 +450,11 @@ export function ExportDialog({
           </div>
 
           <div
-            role="grid"
+            role="listbox"
             aria-label="Export formats"
             tabIndex={-1}
             onKeyDown={handleFormatGridKeyDown}
-            className="mt-6 grid grid-cols-2 gap-3"
+            className="mt-5 flex flex-col gap-2"
           >
             {FORMAT_CONFIGS.map((formatConfig, index) => {
               const isSelected = value.selectedFormat === formatConfig.format;
@@ -482,7 +466,8 @@ export function ExportDialog({
                     formatButtonRefs.current[index] = element;
                   }}
                   type="button"
-                  role="gridcell"
+                  role="option"
+                  aria-selected={isSelected}
                   tabIndex={focusedIndex === index ? 0 : -1}
                   onFocus={() => {
                     setFocusedIndex(index);
@@ -490,19 +475,21 @@ export function ExportDialog({
                   onClick={() => {
                     update({ selectedFormat: formatConfig.format });
                   }}
-                  className={`snap-focus-ring flex min-h-[104px] flex-col items-center justify-center rounded-[10px] border px-4 py-4 text-center transition-all duration-150 ease-out ${
+                  className={`snap-focus-ring flex items-center gap-3.5 rounded-[12px] border px-4 py-3 text-left transition-all duration-150 ease-out ${
                     isSelected
                       ? 'border-2 border-[#2563EB] bg-[#EFF6FF] shadow-[0_2px_8px_rgba(0,0,0,0.06)]'
-                      : 'border-[#E5E5E5] bg-white hover:border-[#D4D4D4] hover:shadow-[0_2px_8px_rgba(0,0,0,0.06)]'
+                      : 'border-[var(--snapdoc-border)] bg-white hover:border-[var(--snapdoc-border-hover)] hover:shadow-[0_2px_8px_rgba(0,0,0,0.06)]'
                   }`}
                 >
                   <ExportFormatIcon format={formatConfig.format} />
-                  <span className="mt-3 text-[13px] font-semibold text-[var(--snapdoc-text-primary)]">
+                  <span className="min-w-0 flex-1 text-[13px] font-semibold text-[var(--snapdoc-text-primary)]">
                     {formatConfig.label}
                   </span>
-                  <span className="mt-1 snap-type-url">
-                    {formatConfig.subtitle}
-                  </span>
+                  {isSelected ? (
+                    <div className="shrink-0 text-[#2563EB]">
+                      <CheckIcon className="h-4 w-4" />
+                    </div>
+                  ) : null}
                 </button>
               );
             })}
@@ -619,22 +606,13 @@ export function ExportDialog({
                 </label>
               </div>
             ) : null}
-
-            {value.selectedFormat === 'confluence' ||
-            value.selectedFormat === 'google-docs' ||
-            value.selectedFormat === 'powerpoint' ? (
-              <div className="space-y-1">
-                <p className="text-[13px] font-medium text-[var(--snapdoc-text-primary)]">
-                  {selectedFormatConfig.label} export is coming soon
-                </p>
-                <p className="snap-type-url">
-                  The export action stays disabled until this format ships.
-                </p>
-              </div>
-            ) : null}
           </div>
 
-          <div className="mt-6 flex items-center justify-between gap-3">
+          <p className="mt-4 snap-type-url text-center">
+            More formats coming soon — {COMING_SOON_LABELS.join(', ')}
+          </p>
+
+          <div className="mt-4 flex items-center justify-between gap-3">
             <button
               type="button"
               onClick={onClose}

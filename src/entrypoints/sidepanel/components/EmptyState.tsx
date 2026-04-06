@@ -29,7 +29,7 @@ export function EmptyState({
         <button
           type="button"
           onClick={action.onClick}
-          className="snap-focus-ring snap-primary-button rounded-xl bg-[var(--snapdoc-accent)] px-4 py-2.5 text-[13px] font-semibold text-white"
+          className="snap-focus-ring snap-primary-button rounded-lg bg-[var(--snapdoc-accent)] px-4 py-2.5 text-[13px] font-semibold text-white"
         >
           {action.label}
         </button>

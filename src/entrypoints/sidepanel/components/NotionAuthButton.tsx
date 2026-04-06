@@ -57,13 +57,13 @@ export function NotionAuthButton() {
   }
 
   return (
-    <section className="rounded-3xl bg-white p-5 shadow-sm ring-1 ring-gray-200">
-      <div className="space-y-2">
-        <h2 className="text-lg font-semibold text-gray-900">Notion Export</h2>
-        <p className="text-sm leading-6 text-gray-600">{helperText}</p>
+    <section className="rounded-[24px] border border-[var(--snapdoc-border)] bg-[var(--snapdoc-card-bg)] p-5 shadow-[var(--snapdoc-shadow-card)]">
+      <div className="space-y-1.5">
+        <h2 className="snap-type-guide-title">Notion Export</h2>
+        <p className="text-[13px] text-[var(--snapdoc-text-secondary)]">{helperText}</p>
       </div>
 
-      <div className="mt-4 flex flex-wrap gap-3">
+      <div className="mt-4 flex flex-wrap gap-2">
         {authState ? (
           <button
             type="button"
@@ -71,7 +71,7 @@ export function NotionAuthButton() {
               void handleDisconnect();
             }}
             disabled={isLoading}
-            className="rounded-2xl border border-gray-300 px-4 py-3 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:text-gray-400"
+            className="snap-focus-ring snap-ghost-button rounded-lg border border-[var(--snapdoc-border)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--snapdoc-text-secondary)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isLoading ? 'Disconnecting...' : 'Disconnect'}
           </button>
@@ -82,7 +82,7 @@ export function NotionAuthButton() {
               void handleConnect();
             }}
             disabled={isLoading}
-            className="rounded-2xl bg-gray-950 px-4 py-3 text-sm font-medium text-white transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:bg-gray-400"
+            className="snap-focus-ring snap-primary-button rounded-lg bg-[var(--snapdoc-accent)] px-4 py-2.5 text-[13px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isLoading ? 'Connecting...' : 'Connect to Notion'}
           </button>
@@ -90,13 +90,13 @@ export function NotionAuthButton() {
       </div>
 
       {successMessage ? (
-        <div className="mt-4 rounded-2xl bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+        <div className="mt-3 rounded-[12px] bg-emerald-50 px-4 py-3 text-[13px] text-emerald-700">
           {successMessage}
         </div>
       ) : null}
 
       {errorMessage ? (
-        <div className="mt-4 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div className="mt-3 rounded-[12px] bg-red-50 px-4 py-3 text-[13px] text-red-700">
           {errorMessage}
         </div>
       ) : null}
