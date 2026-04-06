@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import { getStepTypeLabel } from '../../../lib/step-presenters';
-import type { DiffDiagnostics, DiffStepStatus } from '../../../types/diff';
+import type { ChangeType, DiffDiagnostics, DiffStepStatus } from '../../../types/diff';
 import type { CapturedStep } from '../../../types/step';
 
 interface DiffStepCardProps {
@@ -8,6 +8,9 @@ interface DiffStepCardProps {
   stepNumber: number;
   status: DiffStepStatus;
   details?: string;
+  changeTypes?: ChangeType[];
+  changeSummary?: string | null;
+  matchConfidence?: number | null;
   diagnostics?: DiffDiagnostics;
   onPreview: (stepId: string) => void;
   onRecapture: (stepId: string) => void;
@@ -26,7 +29,7 @@ const STATUS_STYLES: Record<
     className: 'bg-yellow-100 text-yellow-700',
   },
   missing: {
-    label: 'Missing',
+    label: 'Removed',
     className: 'bg-red-100 text-red-700',
   },
   'permission-required': {
@@ -34,6 +37,29 @@ const STATUS_STYLES: Record<
     className: 'bg-blue-100 text-blue-700',
   },
 };
+
+/** Derive a concise status label from structured changeTypes when available. */
+function getPrimaryStatusLabel(
+  status: DiffStepStatus,
+  changeTypes: ChangeType[] | undefined,
+): string {
+  if (status === 'missing') return 'Removed';
+  if (status === 'unchanged') return 'Unchanged';
+  if (status === 'permission-required') return 'Permission required';
+
+  if (!changeTypes || changeTypes.length === 0) return 'Changed';
+
+  // Priority ordering for the primary badge
+  if (changeTypes.includes('removed')) return 'Removed';
+  if (changeTypes.includes('replaced')) return 'Replaced';
+  if (changeTypes.includes('text_changed') && changeTypes.includes('moved')) return 'Text & Moved';
+  if (changeTypes.includes('text_changed')) return 'Text changed';
+  if (changeTypes.includes('moved')) return 'Moved';
+  if (changeTypes.includes('attribute_changed')) return 'Attribute changed';
+  if (changeTypes.includes('structure_changed')) return 'Structure changed';
+
+  return 'Changed';
+}
 
 function buildOverlayStyle(
   step: CapturedStep,
@@ -91,15 +117,28 @@ export function DiffStepCard({
   stepNumber,
   status,
   details,
+  changeTypes,
+  changeSummary,
+  matchConfidence,
   diagnostics,
   onPreview,
   onRecapture,
 }: DiffStepCardProps) {
   const imageUrl = step.croppedScreenshotDataUrl ?? step.screenshotDataUrl;
   const caption = step.userEditedCaption ?? step.caption ?? 'No caption generated yet';
+  const primaryLabel = getPrimaryStatusLabel(status, changeTypes);
   const badge = STATUS_STYLES[status];
   const stepTypeLabel = getStepTypeLabel(step);
   const overlay = buildOverlayStyle(step, details, diagnostics);
+
+  // Use changeSummary if available, otherwise fall back to details
+  const displayedDetails = changeSummary || details;
+
+  const isLowConfidence =
+    matchConfidence !== null &&
+    matchConfidence !== undefined &&
+    matchConfidence < 0.60 &&
+    status === 'changed';
 
   return (
     <article className="overflow-hidden rounded-[32px] bg-white shadow-sm ring-1 ring-gray-200 [content-visibility:auto] [contain-intrinsic-size:380px]">
@@ -145,13 +184,18 @@ export function DiffStepCard({
 
       <div className="space-y-3 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className={`rounded-full px-3 py-1 text-xs font-semibold ${badge.className}`}>
-              {badge.label}
+              {primaryLabel}
             </span>
             <span className="rounded-full bg-gray-100 px-2 py-1 text-[11px] text-gray-600">
               {stepTypeLabel}
             </span>
+            {isLowConfidence ? (
+              <span className="rounded-full bg-amber-50 px-2 py-1 text-[11px] text-amber-700">
+                Low confidence
+              </span>
+            ) : null}
           </div>
           <button
             type="button"
@@ -166,8 +210,8 @@ export function DiffStepCard({
 
         <p className="text-sm leading-6 text-gray-800">{caption}</p>
 
-        {details ? (
-          <p className="text-sm text-gray-600">{details}</p>
+        {displayedDetails ? (
+          <p className="text-sm text-gray-600">{displayedDetails}</p>
         ) : null}
 
         <div className="flex items-center justify-between gap-3 text-xs text-gray-500">

@@ -1,4 +1,5 @@
 import type {
+  ChangeType,
   DiffCheckResult,
   DiffReviewDecision,
   DiffReviewItem,
@@ -39,7 +40,7 @@ function normalizeText(value: string | null | undefined): string {
 function getActionVerb(step: CapturedStep): string {
   switch (getResolvedStepType(step)) {
     case 'input':
-      return 'Enter';
+      return 'Enter text in';
     case 'navigate':
       return 'Open';
     case 'scroll':
@@ -52,64 +53,131 @@ function getActionVerb(step: CapturedStep): string {
   }
 }
 
-function replaceFirstIgnoreCase(source: string, target: string, replacement: string): string {
-  if (!source || !target) {
-    return source;
-  }
+/**
+ * Derive the best short label for the captured target element.
+ * Prefers aria-label > innerText > page title > fallback.
+ */
+function getTargetLabel(step: CapturedStep): string {
+  const normalized =
+    normalizeText(step.elementMetadata.ariaLabel) ||
+    normalizeText(step.elementMetadata.innerText) ||
+    normalizeText(getResolvedTargetElement(step)) ||
+    normalizeText(getDefaultTargetElement(step)) ||
+    'this element';
 
-  const lowerSource = source.toLocaleLowerCase();
-  const lowerTarget = target.toLocaleLowerCase();
-  const index = lowerSource.indexOf(lowerTarget);
-
-  if (index === -1) {
-    return source;
-  }
-
-  return `${source.slice(0, index)}${replacement}${source.slice(index + target.length)}`;
+  return normalized.slice(0, 80);
 }
 
-function synthesizeAfterCaption(step: CapturedStep, result: DiffStepResult): string {
-  const baseCaption = getResolvedCaption(step);
-  const targetElement = getResolvedTargetElement(step) || getDefaultTargetElement(step);
-  const matchedText = normalizeText(result.diagnostics?.matchedText);
-  const matchedTag = normalizeText(result.diagnostics?.matchedTagName);
+/**
+ * Build a human-readable change description for use in the "after" pane.
+ * Does NOT rewrite the user's original action -- instead describes what changed
+ * about the original target.
+ *
+ * This is the key fix: we use structured changeTypes from the engine rather than
+ * trying to infer the change from DOM tag names.
+ */
+function synthesizeChangeDescription(
+  step: CapturedStep,
+  result: DiffStepResult,
+): string {
+  // Prefer the engine-generated summary which was built at classification time
+  // with full context (old text, new text, position coordinates, etc.)
+  if (result.changeSummary) {
+    return result.changeSummary;
+  }
 
-  if (matchedText && matchedText !== normalizeText(targetElement)) {
-    const replaced = replaceFirstIgnoreCase(baseCaption, targetElement, matchedText);
-    if (replaced !== baseCaption) {
-      return replaced;
+  // Fallback: derive from changeTypes if changeSummary is missing (e.g. older data)
+  const changeTypes = result.changeTypes ?? [];
+  const diagnostics = result.diagnostics;
+  const targetLabel = getTargetLabel(step);
+
+  if (changeTypes.includes('removed')) {
+    return `The element '${targetLabel}' was removed from the page`;
+  }
+
+  const parts: string[] = [];
+
+  if (changeTypes.includes('replaced')) {
+    const oldTag = diagnostics?.originalTagName ?? step.elementMetadata.tagName;
+    const newTag = diagnostics?.matchedTagName ?? 'unknown';
+    parts.push(`Element replaced (was ${oldTag}, now ${newTag})`);
+  }
+
+  if (changeTypes.includes('text_changed')) {
+    const oldText = normalizeText(step.elementMetadata.innerText).slice(0, 60);
+    const newText = normalizeText(diagnostics?.matchedText).slice(0, 60);
+    if (oldText && newText) {
+      parts.push(`Content changed from '${oldText}' to '${newText}'`);
+    } else if (newText) {
+      parts.push(`Content updated to '${newText}'`);
+    } else {
+      parts.push('Content changed');
     }
-
-    return `${getActionVerb(step)} ${matchedText}`;
   }
 
-  if (matchedTag && matchedTag !== normalizeText(step.elementMetadata.tagName)) {
-    return `${getActionVerb(step)} the updated ${matchedTag} element`;
+  if (changeTypes.includes('moved')) {
+    parts.push('Element moved to a new position');
   }
 
-  if (result.details?.includes('Moved from')) {
-    return `${baseCaption} in the updated position`;
+  if (changeTypes.includes('attribute_changed')) {
+    parts.push('Element attributes changed');
   }
 
-  return `${baseCaption} (updated)`;
+  if (changeTypes.includes('structure_changed')) {
+    parts.push('Surrounding structure changed');
+  }
+
+  if (changeTypes.includes('low_confidence_match')) {
+    const conf = diagnostics?.matchConfidence;
+    const pct = conf !== null && conf !== undefined ? ` (${Math.round(conf * 100)}% confidence)` : '';
+    parts.push(`Low confidence match${pct} -- manual review recommended`);
+  }
+
+  if (parts.length === 0) {
+    return `'${targetLabel}' was updated`;
+  }
+
+  return parts.join('; ');
 }
 
+/**
+ * Build the "after" step used in the diff review pane.
+ *
+ * Key behaviour changes vs. old implementation:
+ * - The caption describes WHAT CHANGED, not a new click instruction.
+ * - userEditedCaption is preserved if the change is only positional (move only).
+ * - The original step action verb is kept; only the change description changes.
+ */
 function buildAfterStep(step: CapturedStep, result: DiffStepResult): CapturedStep {
   const nextStep = cloneStep(step);
-  const nextCaption = synthesizeAfterCaption(step, result);
+  const changeTypes = result.changeTypes ?? [];
   const diagnostics = result.diagnostics;
 
-  nextStep.caption = nextCaption;
-  nextStep.userEditedCaption = null;
+  // Build the change description caption
+  const changeDescription = synthesizeChangeDescription(step, result);
+  nextStep.caption = changeDescription;
 
+  // Only clear userEditedCaption if the text content actually changed.
+  // For pure moves, respect what the user wrote -- only update position metadata.
+  const isTextChanged = changeTypes.includes('text_changed') || changeTypes.includes('replaced');
+  if (!isTextChanged) {
+    // Preserve user's caption; only metadata needs updating
+    nextStep.userEditedCaption = step.userEditedCaption;
+  } else {
+    nextStep.userEditedCaption = null;
+  }
+
+  // Update matched tag name in metadata
   if (diagnostics?.matchedTagName) {
     nextStep.elementMetadata.tagName = diagnostics.matchedTagName;
   }
 
+  // Update matched text in metadata
   if (diagnostics?.matchedText !== undefined && diagnostics?.matchedText !== null) {
     nextStep.elementMetadata.innerText = diagnostics.matchedText;
   }
 
+  // Update position metadata
   if (
     diagnostics?.currentTop !== null &&
     diagnostics?.currentTop !== undefined &&
@@ -309,6 +377,9 @@ export function synthesizeDiffReviewItems(
         after: step,
         captionDiff: buildWordDiff(getResolvedCaption(step), getResolvedCaption(step)),
         reviewDecision: 'accepted',
+        changeTypes: [],
+        changeSummary: null,
+        matchConfidence: null,
       });
       continue;
     }
@@ -322,11 +393,15 @@ export function synthesizeDiffReviewItems(
         after: step,
         captionDiff: buildWordDiff(getResolvedCaption(step), getResolvedCaption(step)),
         reviewDecision: 'accepted',
+        changeTypes: result.changeTypes ?? [],
+        changeSummary: null,
+        matchConfidence: result.diagnostics?.matchConfidence ?? null,
       });
       continue;
     }
 
     if (result.status === 'missing') {
+      const targetLabel = getTargetLabel(step);
       items.push({
         id: step.id,
         stepId: step.id,
@@ -334,19 +409,30 @@ export function synthesizeDiffReviewItems(
         before: step,
         captionDiff: buildWordDiff(getResolvedCaption(step), ''),
         reviewDecision: 'pending',
+        changeTypes: result.changeTypes ?? ['removed' as ChangeType],
+        changeSummary: result.changeSummary ?? `The element '${targetLabel}' was removed from the page`,
+        matchConfidence: result.diagnostics?.matchConfidence ?? null,
       });
       continue;
     }
 
+    // status === 'changed'
     const afterStep = buildAfterStep(step, result);
+    const beforeCaption = getResolvedCaption(step);
+    const changeDescription = synthesizeChangeDescription(step, result);
+
     items.push({
       id: step.id,
       stepId: step.id,
       status: 'changed',
       before: step,
       after: afterStep,
-      captionDiff: buildWordDiff(getResolvedCaption(step), getResolvedCaption(afterStep)),
+      // Word diff compares original caption to the change description
+      captionDiff: buildWordDiff(beforeCaption, changeDescription),
       reviewDecision: 'pending',
+      changeTypes: result.changeTypes ?? [],
+      changeSummary: changeDescription,
+      matchConfidence: result.diagnostics?.matchConfidence ?? null,
     });
   }
 
@@ -366,6 +452,8 @@ export function applyReviewedDiffItems(
     if (!item || item.status === 'unchanged') {
       nextSteps.push(cloneStep(step));
     } else if (item.status === 'changed') {
+      // When accepting a changed item, apply the after step which has updated
+      // metadata but preserves the original user action in the caption.
       nextSteps.push(
         cloneStep(item.reviewDecision === 'accepted' && item.after ? item.after : step),
       );
