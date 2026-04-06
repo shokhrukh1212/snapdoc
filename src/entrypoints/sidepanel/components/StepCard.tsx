@@ -23,7 +23,8 @@ export type StepCardActionType =
   | 'input'
   | 'navigate'
   | 'scroll'
-  | 'select';
+  | 'select'
+  | 'checkbox';
 
 export type StepCardStatus = 'unchanged' | 'updated' | 'deleted';
 
@@ -76,7 +77,7 @@ interface StepCardProps {
   onCollapse: (stepId: string) => void;
   onSelect?: (stepId: string) => void;
   onOpenLightbox: (stepId: string) => void;
-  onStartRecapture: (stepId: string) => void;
+  onStartRecapture?: (stepId: string) => void;
   onReorder: (direction: 'up' | 'down') => void;
   isDragging?: boolean;
   dragHandleAttributes?: DraggableAttributes;
@@ -98,15 +99,17 @@ interface StepCardProps {
 const CROP_PADDING = 40;
 
 const ACTION_LABELS: Record<StepCardActionType, string> = {
-  click: 'CLICK',
-  input: 'INPUT',
-  navigate: 'NAVIGATE',
-  scroll: 'SCROLL',
-  select: 'SELECT',
+  click: 'click',
+  input: 'input',
+  navigate: 'navigate',
+  scroll: 'scroll',
+  select: 'select',
+  checkbox: 'checkbox',
 };
 
 const ACTION_OPTIONS: StepCardActionType[] = [
   'click',
+  'checkbox',
   'input',
   'navigate',
   'scroll',
@@ -942,7 +945,7 @@ export function StepCard({
 
         <div className="min-w-0 flex-1">
           <div className="mb-1 flex items-center gap-2">
-            <span className="inline-flex items-center rounded-[4px] bg-[#F5F5F5] px-1.5 py-0.5 text-[11px] font-medium tracking-[0.05em] text-[#737373]">
+            <span className="inline-flex items-center rounded-[4px] bg-[#F5F5F5] px-1.5 py-0.5 text-[11px] text-[#737373]">
               {ACTION_LABELS[step.actionType]}
             </span>
           </div>
@@ -976,7 +979,7 @@ export function StepCard({
               className="snap-focus-ring w-full rounded-md border border-[#D4D4D4] bg-white px-2 py-1 snap-type-caption transition-all duration-150 ease-out"
             />
           ) : (
-            <div className="flex items-start gap-2">
+            <div className="flex items-center gap-2">
               {isExpanded ? (
                 showCaptionSkeleton ? (
                   <div className="min-w-0 flex-1 space-y-2 py-1">
@@ -1004,7 +1007,7 @@ export function StepCard({
                     stopEvent(event);
                     setIsCompactEditing(true);
                   }}
-                  className="snap-focus-ring flex min-w-0 flex-1 items-start gap-2 rounded-md text-left"
+                  className="snap-focus-ring flex min-w-0 flex-1 items-center gap-2 rounded-md text-left"
                 >
                   {showCaptionSkeleton ? (
                     <span className="min-w-0 flex-1 space-y-2 py-1">
@@ -1024,7 +1027,7 @@ export function StepCard({
                       {renderCaption(step.caption, step.targetElement)}
                     </span>
                   )}
-                  <span className="mt-0.5 shrink-0 text-[#6B7280] opacity-0 transition-all duration-150 ease-out group-hover:opacity-60 group-focus-within:opacity-60">
+                  <span className="shrink-0 text-[#6B7280] opacity-0 transition-all duration-150 ease-out group-hover:opacity-60 group-focus-within:opacity-60">
                     <PencilIcon />
                   </span>
                 </button>
@@ -1179,17 +1182,19 @@ export function StepCard({
 
               {showManagementActions ? (
                 <div className="flex flex-wrap gap-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onStartRecapture(step.id);
-                    }}
-                    disabled={isRecapturing}
-                    className="snap-focus-ring snap-ghost-button inline-flex items-center gap-1.5 rounded-md px-1 py-1 text-[13px] font-medium text-[#737373] disabled:cursor-not-allowed disabled:text-[#6B7280]"
-                  >
-                    <CameraIcon />
-                    <span>{isRecapturing ? 'Re-capturing...' : 'Re-capture this step'}</span>
-                  </button>
+                  {onStartRecapture ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onStartRecapture(step.id);
+                      }}
+                      disabled={isRecapturing}
+                      className="snap-focus-ring snap-ghost-button inline-flex items-center gap-1.5 rounded-md px-1 py-1 text-[13px] font-medium text-[#737373] disabled:cursor-not-allowed disabled:text-[#6B7280]"
+                    >
+                      <CameraIcon />
+                      <span>{isRecapturing ? 'Re-capturing...' : 'Re-capture this step'}</span>
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     disabled

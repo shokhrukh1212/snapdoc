@@ -27,6 +27,7 @@ interface ExportMenuProps {
   triggerLabel?: string;
   exportingLabel?: string;
   triggerClassName?: string;
+  disabled?: boolean;
   isOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
 }
@@ -64,6 +65,7 @@ export function ExportMenu({
   triggerLabel = 'Export / Share',
   exportingLabel,
   triggerClassName,
+  disabled = false,
   isOpen: controlledIsOpen,
   onOpenChange,
 }: ExportMenuProps) {
@@ -262,6 +264,7 @@ export function ExportMenu({
     <>
       <button
         type="button"
+        disabled={disabled || exporting}
         onClick={() => {
           openExportMenu();
         }}

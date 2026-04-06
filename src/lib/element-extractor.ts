@@ -177,19 +177,18 @@ export function extractElementMetadata(element: Element): StepElementMetadata {
     parentContext: extractParentContext(element),
   };
 
-  // For input elements, capture the input type and checkbox/radio state
+  // For input elements, capture the input type, state, and visible label
   if (element instanceof HTMLInputElement) {
     metadata.inputType = element.type.toLowerCase();
+    metadata.associatedLabel = findAssociatedLabel(element);
     if (metadata.inputType === 'checkbox' || metadata.inputType === 'radio') {
       metadata.checked = element.checked;
-      metadata.associatedLabel = findAssociatedLabel(element);
-      console.log(
-        '[Snapdoc:Capture] checkbox/radio metadata:',
-        metadata.inputType,
-        'checked:', metadata.checked,
-        'label:', metadata.associatedLabel,
-      );
     }
+  }
+
+  // For select and textarea, also capture the visible label
+  if (element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement) {
+    metadata.associatedLabel = findAssociatedLabel(element);
   }
 
   return metadata;

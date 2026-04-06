@@ -3,6 +3,7 @@ import type { CapturedStep, StepElementMetadata } from '../types/step';
 function getPrimaryLabel(metadata: StepElementMetadata): string | null {
   const candidates = [
     metadata.ariaLabel,
+    metadata.associatedLabel,
     metadata.innerText,
     metadata.placeholder,
     metadata.dataTestId,
@@ -21,46 +22,52 @@ function getPrimaryLabel(metadata: StepElementMetadata): string | null {
 
 export function getStepTypeLabel(step: CapturedStep): string {
   switch (step.stepType) {
+    case 'checkbox':
+      return 'checkbox';
     case 'input':
-      return 'Input';
+      return 'input';
     case 'navigate':
-      return 'Navigate';
+      return 'navigate';
     case 'scroll':
-      return 'Scroll';
+      return 'scroll';
     case 'select':
-      return 'Select';
+      return 'select';
     case 'click':
     default:
-      return 'Click';
+      return 'click';
   }
 }
 
 export function describeRecentAction(step: CapturedStep): string {
   const meta = step.elementMetadata;
 
-  // Checkbox / radio: use "Check/Uncheck" or "Select" with the associated label
+  // Checkbox / radio: use "check/uncheck" or "select" with the associated label
   if (meta.inputType === 'checkbox' || meta.inputType === 'radio') {
     const labelText = meta.associatedLabel || getPrimaryLabel(meta);
     if (meta.inputType === 'radio') {
-      return labelText ? `Selected ${labelText}` : 'Selected an option';
+      return labelText ? `selected ${labelText}` : 'selected an option';
     }
-    const verb = meta.checked ? 'Checked' : 'Unchecked';
+    const verb = meta.checked ? 'checked' : 'unchecked';
     return labelText ? `${verb} ${labelText}` : `${verb} a checkbox`;
   }
 
   const label = getPrimaryLabel(meta);
 
   switch (step.stepType) {
+    case 'checkbox': {
+      const verb = meta.checked ? 'checked' : 'unchecked';
+      return label ? `${verb} ${label}` : `${verb} a checkbox`;
+    }
     case 'input':
-      return label ? `Entered ${label}` : 'Entered text';
+      return label ? `enter text in ${label}` : 'enter text in the field';
     case 'navigate':
-      return label ? `Opened ${label}` : 'Opened a new page';
+      return label ? `opened ${label}` : 'opened a new page';
     case 'scroll':
-      return label ? `Scrolled to ${label}` : 'Scrolled the page';
+      return label ? `scrolled to ${label}` : 'scrolled the page';
     case 'select':
-      return label ? `Selected ${label}` : 'Selected an option';
+      return label ? `selected ${label}` : 'selected an option';
     case 'click':
     default:
-      return label ? `Clicked ${label}` : 'Clicked an element';
+      return label ? `clicked ${label}` : 'clicked an element';
   }
 }

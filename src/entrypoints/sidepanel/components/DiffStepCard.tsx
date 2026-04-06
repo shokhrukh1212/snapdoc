@@ -149,7 +149,7 @@ export function DiffStepCard({
             <span className={`rounded-full px-3 py-1 text-xs font-semibold ${badge.className}`}>
               {badge.label}
             </span>
-            <span className="rounded-full bg-gray-100 px-2 py-1 text-[11px] font-medium text-gray-600">
+            <span className="rounded-full bg-gray-100 px-2 py-1 text-[11px] text-gray-600">
               {stepTypeLabel}
             </span>
           </div>

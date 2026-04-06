@@ -4,7 +4,7 @@ export interface StepPromptData {
   index: number;
   url: string;
   pageTitle: string;
-  stepType: 'click' | 'input' | 'navigate' | 'scroll' | 'select';
+  stepType: 'click' | 'input' | 'navigate' | 'scroll' | 'select' | 'checkbox';
   tagName: string;
   innerText: string | null;
   ariaLabel: string | null;

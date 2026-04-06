@@ -48,14 +48,14 @@ export interface CapturedStep {
   url: string;
   pageTitle: string;
   timestamp: number;
-  stepType: 'click' | 'input' | 'navigate' | 'scroll' | 'select';
+  stepType: 'click' | 'input' | 'navigate' | 'scroll' | 'select' | 'checkbox';
   selector: string;
   elementMetadata: StepElementMetadata;
   screenshotDataUrl: string | null;
   croppedScreenshotDataUrl: string | null;
   caption: string | null;
   userEditedCaption: string | null;
-  userEditedStepType: 'click' | 'input' | 'navigate' | 'scroll' | 'select' | null;
+  userEditedStepType: 'click' | 'input' | 'navigate' | 'scroll' | 'select' | 'checkbox' | null;
   userEditedTargetElement: string | null;
   userNotes: string | null;
   captureViewport: CaptureViewport | null;

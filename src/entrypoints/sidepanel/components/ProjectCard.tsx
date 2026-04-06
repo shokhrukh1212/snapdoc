@@ -51,7 +51,7 @@ function getProjectStatusClasses(status: SnapdocProject['status']): string {
       return 'bg-amber-100 text-amber-700';
     case 'editing':
     default:
-      return 'bg-gray-100 text-gray-600';
+      return 'bg-[var(--snapdoc-hover-bg)] text-[var(--snapdoc-text-secondary)]';
   }
 }
 
@@ -59,29 +59,29 @@ export function ProjectCard({ project, onClick, onDelete }: ProjectCardProps) {
   const sourceDomain = getProjectSourceDomain(project);
 
   return (
-    <div className="rounded-[28px] bg-white p-4 shadow-sm ring-1 ring-gray-200 transition hover:-translate-y-0.5 hover:shadow-md">
+    <div className="snap-card-hover rounded-[24px] border border-[var(--snapdoc-border)] bg-[var(--snapdoc-card-bg)] p-4 shadow-[var(--snapdoc-shadow-card)]">
       <div className="flex items-start gap-3">
         <button
           type="button"
           onClick={onClick}
-          className="min-w-0 flex-1 text-left"
+          className="snap-focus-ring min-w-0 flex-1 text-left"
         >
           <div className="flex items-center gap-2">
-            <h3 className="truncate text-base font-semibold text-gray-900">
+            <h3 className="snap-type-caption truncate">
               {project.name}
             </h3>
             <span
-              className={`rounded-full px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide ${getProjectStatusClasses(project.status)}`}
+              className={`snap-type-badge shrink-0 rounded-full px-2 py-0.5 ${getProjectStatusClasses(project.status)}`}
             >
               {getProjectStatusLabel(project.status)}
             </span>
           </div>
 
           {sourceDomain ? (
-            <p className="mt-1 truncate text-sm text-gray-500">{sourceDomain}</p>
+            <p className="mt-1 snap-type-url truncate">{sourceDomain}</p>
           ) : null}
 
-          <p className="mt-2 text-sm text-gray-600">
+          <p className="mt-1.5 snap-type-url">
             {project.steps.length} step{project.steps.length === 1 ? '' : 's'} ·{' '}
             {formatRelativeTime(project.updatedAt)}
           </p>
@@ -92,7 +92,7 @@ export function ProjectCard({ project, onClick, onDelete }: ProjectCardProps) {
           onClick={() => {
             onDelete();
           }}
-          className="rounded-lg px-2 py-1 text-sm text-gray-500 transition hover:bg-red-50 hover:text-red-600"
+          className="snap-focus-ring snap-ghost-button rounded-lg px-2 py-1 text-[13px] text-[var(--snapdoc-text-secondary)] hover:bg-red-50 hover:text-red-600"
           aria-label={`Delete ${project.name}`}
         >
           Delete
