@@ -5,7 +5,7 @@ import {
   isReviewableItem,
 } from '../../../lib/diff-review';
 import { getResolvedCaption } from '../../../lib/step-editor';
-import type { DiffReviewItem, DiffReviewSummary, WordDiffPart } from '../../../types/diff';
+import type { ChangeType, DiffReviewItem, DiffReviewSummary, WordDiffPart } from '../../../types/diff';
 
 interface DiffReviewViewProps {
   items: DiffReviewItem[];
@@ -73,6 +73,58 @@ function getImageUrl(item: DiffReviewItem, side: 'before' | 'after'): string | n
   return step?.croppedScreenshotDataUrl ?? step?.screenshotDataUrl ?? null;
 }
 
+/** Map a ChangeType to a short human-readable badge label and color. */
+const CHANGE_TYPE_BADGE: Partial<Record<ChangeType, { label: string; className: string }>> = {
+  text_changed: { label: 'Text changed', className: 'bg-amber-100 text-amber-800' },
+  moved: { label: 'Moved', className: 'bg-blue-100 text-blue-800' },
+  removed: { label: 'Removed', className: 'bg-red-100 text-red-800' },
+  replaced: { label: 'Replaced', className: 'bg-orange-100 text-orange-800' },
+  context_changed: { label: 'Context changed', className: 'bg-sky-100 text-sky-800' },
+  attribute_changed: { label: 'Attribute changed', className: 'bg-purple-100 text-purple-800' },
+  structure_changed: { label: 'Structure changed', className: 'bg-indigo-100 text-indigo-800' },
+  low_confidence_match: { label: 'Low confidence', className: 'bg-gray-100 text-gray-700' },
+};
+
+/** Render structured change type badges for a review item. */
+function ChangeTypeBadges({ changeTypes }: { changeTypes: ChangeType[] | undefined }) {
+  if (!changeTypes || changeTypes.length === 0) return null;
+
+  // Deduplicate and filter to known types that have display config
+  const displayed = [...new Set(changeTypes)].filter((ct) => ct in CHANGE_TYPE_BADGE);
+  if (displayed.length === 0) return null;
+
+  return (
+    <div className="flex flex-wrap gap-1">
+      {displayed.map((ct) => {
+        const badge = CHANGE_TYPE_BADGE[ct]!;
+        return (
+          <span
+            key={ct}
+            className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${badge.className}`}
+          >
+            {badge.label}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Confidence indicator shown when match confidence is below high threshold. */
+function ConfidenceWarning({ confidence }: { confidence: number | null | undefined }) {
+  if (confidence === null || confidence === undefined || confidence >= 0.60) return null;
+
+  const pct = Math.round(confidence * 100);
+  return (
+    <p className="mt-1 flex items-center gap-1 text-[11px] text-amber-700">
+      <svg viewBox="0 0 16 16" fill="currentColor" className="h-3 w-3 shrink-0" aria-hidden="true">
+        <path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm-.75 4a.75.75 0 0 1 1.5 0v3.5a.75.75 0 0 1-1.5 0V5zm.75 6.5a.875.875 0 1 1 0-1.75.875.875 0 0 1 0 1.75z" />
+      </svg>
+      Match confidence: {pct}% — manual review recommended
+    </p>
+  );
+}
+
 function DiffPane({
   label,
   imageUrl,
@@ -80,6 +132,8 @@ function DiffPane({
   caption,
   captionDiff,
   useDiff = false,
+  isChangePane = false,
+  changeSummary,
 }: {
   label: string;
   imageUrl: string | null;
@@ -87,6 +141,8 @@ function DiffPane({
   caption: string;
   captionDiff?: WordDiffPart[];
   useDiff?: boolean;
+  isChangePane?: boolean;
+  changeSummary?: string | null;
 }) {
   return (
     <div className={`rounded-[12px] border p-3 ${tintClassName}`}>
@@ -107,9 +163,15 @@ function DiffPane({
         )}
       </div>
       <div className="mt-3 rounded-[10px] bg-white/80 px-3 py-2">
-        <p className="snap-type-caption leading-6">
-          {useDiff && captionDiff ? renderWordDiff(captionDiff) : caption}
-        </p>
+        {isChangePane && changeSummary ? (
+          <p className="snap-type-caption leading-6 text-[var(--snapdoc-text-primary)]">
+            {changeSummary}
+          </p>
+        ) : (
+          <p className="snap-type-caption leading-6">
+            {useDiff && captionDiff ? renderWordDiff(captionDiff) : caption}
+          </p>
+        )}
       </div>
     </div>
   );
@@ -366,16 +428,15 @@ export function DiffReviewView({
                 <div className="flex">
                   <span className="w-[3px] shrink-0 rounded-l-[16px] bg-amber-400" />
                   <div className="flex-1 space-y-4 p-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1 space-y-1.5">
                         <p className="text-[13px] font-semibold text-[var(--snapdoc-text-primary)]">
                           Step {index + 1}
                         </p>
-                        <p className="snap-type-url">
-                          Needs review
-                        </p>
+                        <ChangeTypeBadges changeTypes={item.changeTypes} />
+                        <ConfidenceWarning confidence={item.matchConfidence} />
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex shrink-0 items-center gap-2">
                         <button
                           type="button"
                           onClick={() => {
@@ -408,12 +469,14 @@ export function DiffReviewView({
                         <div className="h-full w-px bg-[var(--snapdoc-border)]" />
                       </div>
                       <DiffPane
-                        label="After"
+                        label="What changed"
                         imageUrl={getImageUrl(item, 'after')}
                         tintClassName="border-emerald-200 bg-emerald-50/70"
                         caption={afterCaption}
                         captionDiff={item.captionDiff}
                         useDiff
+                        isChangePane
+                        changeSummary={item.changeSummary}
                       />
                     </div>
                   </div>
@@ -422,6 +485,7 @@ export function DiffReviewView({
             );
           }
 
+          // status === 'deleted'
           return (
             <article
               key={item.id}
@@ -435,14 +499,20 @@ export function DiffReviewView({
               <div className="flex">
                 <span className="w-[3px] shrink-0 rounded-l-[16px] bg-red-500" />
                 <div className="flex-1 space-y-4 p-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <p className="text-[13px] font-semibold text-[var(--snapdoc-text-primary)]">
-                        Removed Step
-                      </p>
-                      <p className="snap-type-url">{beforeCaption}</p>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div>
+                        <p className="text-[13px] font-semibold text-[var(--snapdoc-text-primary)]">
+                          Element Removed
+                        </p>
+                        <p className="snap-type-url mt-0.5 truncate">{beforeCaption}</p>
+                      </div>
+                      {item.changeSummary ? (
+                        <p className="text-[12px] text-red-700">{item.changeSummary}</p>
+                      ) : null}
+                      <ConfidenceWarning confidence={item.matchConfidence} />
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-2">
                       <button
                         type="button"
                         onClick={() => {
@@ -465,7 +535,7 @@ export function DiffReviewView({
                   </div>
 
                   <DiffPane
-                    label="Before"
+                    label="Original step (no longer found)"
                     imageUrl={getImageUrl(item, 'before')}
                     tintClassName="border-red-200 bg-red-50/70"
                     caption={beforeCaption}

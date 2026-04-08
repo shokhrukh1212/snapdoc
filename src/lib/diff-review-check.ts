@@ -17,6 +17,25 @@ export function getDiffReviewErrorMessage(error: unknown): string {
   return message;
 }
 
+/**
+ * Query the user's active tab so we can inject the diff check directly into it
+ * without navigating (preserves client-side state).
+ */
+async function queryActiveTab(): Promise<{ id: number; url: string } | null> {
+  try {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    const tab = tabs[0];
+    if (typeof tab?.id === 'number' && typeof tab?.url === 'string') {
+      console.debug('[Snapdoc] queryActiveTab found:', { id: tab.id, url: tab.url });
+      return { id: tab.id, url: tab.url };
+    }
+    console.debug('[Snapdoc] queryActiveTab: no tab with id+url', { tab });
+  } catch (error) {
+    console.debug('[Snapdoc] queryActiveTab failed:', error);
+  }
+  return null;
+}
+
 export async function runDiffReviewCheck(
   projectId: string,
   options?: {
@@ -53,10 +72,12 @@ export async function runDiffReviewCheck(
 
   options?.onPermissionPrompt?.(null);
 
+  const activeTab = await queryActiveTab();
+
   const diffResult = await checkForChanges(
     project,
     options?.onProgress,
-    { allowedOrigins },
+    { allowedOrigins, activeTab: activeTab ?? undefined },
   );
 
   return {

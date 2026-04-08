@@ -16,6 +16,8 @@ export interface ParentContext {
   role: string | null;
   ariaLabel: string | null;
   textSnippet: string | null;
+  /** Nearest semantic ancestor label (e.g. Kanban column name, section heading) */
+  nearestLandmarkLabel: string | null;
 }
 
 export interface CaptureViewport {
