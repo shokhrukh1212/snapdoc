@@ -120,7 +120,7 @@ describe('computeConfidenceScore', () => {
     });
     const score = computeConfidenceScore(signals);
     // 0.35*1 + 0.10*1 + 0.05*0.3 + 0.10*0.5 = 0.35+0.10+0.015+0.05 = 0.515
-    expect(score).toBeGreaterThanOrEqual(0.40);
+    expect(score).toBeGreaterThanOrEqual(0.30);
   });
 
   it('Case 3 (removed element): low confidence when element text is completely different', () => {
@@ -134,7 +134,7 @@ describe('computeConfidenceScore', () => {
     });
     const score = computeConfidenceScore(signals);
     // 0.35*0 + 0.10*1 + 0.05*0.7 = 0 + 0.10 + 0.035 = 0.135
-    expect(score).toBeLessThan(0.40); // below CONFIDENT_MATCH_THRESHOLD
+    expect(score).toBeLessThan(0.30); // below CONFIDENT_MATCH_THRESHOLD
   });
 
   it('data-testid exact match gives high base confidence', () => {
@@ -145,7 +145,7 @@ describe('computeConfidenceScore', () => {
     });
     const score = computeConfidenceScore(signals);
     // 0.35*0.5 + 0.20*1 + 0.10*1 = 0.175 + 0.20 + 0.10 = 0.475
-    expect(score).toBeGreaterThanOrEqual(0.40);
+    expect(score).toBeGreaterThanOrEqual(0.30);
   });
 
   it('aria-label exact match contributes significantly', () => {
@@ -217,7 +217,52 @@ describe('derivePrimaryChangeLabel', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 5. Scenario: duplicate similar nodes (score disambiguation)
+// 5. context_changed in derivePrimaryChangeLabel
+// ---------------------------------------------------------------------------
+
+describe('derivePrimaryChangeLabel - context_changed', () => {
+  it('returns Context changed for context_changed type', () => {
+    expect(derivePrimaryChangeLabel(['context_changed'])).toBe('Context changed');
+  });
+
+  it('context_changed has lower priority than text_changed and moved', () => {
+    expect(derivePrimaryChangeLabel(['text_changed', 'context_changed'])).toBe('Text changed');
+    expect(derivePrimaryChangeLabel(['moved', 'context_changed'])).toBe('Moved');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 6. Text append detection: one word appended must always be text_changed
+// ---------------------------------------------------------------------------
+
+describe('text append detection', () => {
+  it('small text append should be detected as a text change regardless of Jaccard', () => {
+    // "Publish Q2 release notes" vs "Publish Q2 release notes new"
+    // Jaccard = {publish,q2,release,notes} inter {publish,q2,release,notes,new} = 4/5 = 0.8
+    // With old code (Jaccard < 0.95 gate): 0.8 < 0.95 -> would have been detected
+    // But for short text with one word difference: "Task name" vs "Task name 2"
+    // Jaccard = {task,name} inter {task,name,2} = 2/3 = 0.667 < 0.95 -> still detected
+    // Edge case: nearly identical long text with one extra character
+    // "The quick brown fox jumps over the lazy dog" vs "The quick brown fox jumps over the lazy dog x"
+    // Jaccard = 9/10 = 0.9 < 0.95 -> still detected
+    // Only case where old gate failed: very similar long text with one extra rare word
+    // "Q2 Marketing Campaign design kickoff meeting schedule" vs "Q2 Marketing Campaign design kickoff meeting schedule new"
+    // Tokens: 8 vs 9, intersection=8, union=9, Jaccard=8/9=0.889 < 0.95 -> still ok
+    // But for very long shared text: many tokens + 1 new -> Jaccard close to 1 -> old gate would miss it
+    const originalLong = Array.from({ length: 20 }, (_, i) => `word${i}`).join(' ');
+    const modifiedLong = originalLong + ' appended';
+    const sim = jaccardSimilarity(originalLong, modifiedLong);
+    // 20/(20+1) = 0.952 -- this is above 0.95! Old gate would have MISSED this change.
+    expect(sim).toBeGreaterThan(0.95);
+    // But the texts are NOT equal, so it IS a text change.
+    // The fix: any normalized text difference is a change. This test documents that Jaccard
+    // similarity > 0.95 is possible for real text changes that we must still detect.
+    expect(normalizeTextForScoring(originalLong)).not.toBe(normalizeTextForScoring(modifiedLong));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 7. Scenario: duplicate similar nodes (score disambiguation)
 // ---------------------------------------------------------------------------
 
 describe('duplicate similar nodes disambiguation', () => {
@@ -263,7 +308,7 @@ describe('reordered list items', () => {
     });
     const score = computeConfidenceScore(signals);
     // 0.35*1 + 0.10*1 + 0.05*0.1 = 0.355 + 0.10 + 0.005 = 0.46
-    expect(score).toBeGreaterThanOrEqual(0.40);
+    expect(score).toBeGreaterThanOrEqual(0.30);
   });
 });
 
@@ -330,7 +375,7 @@ describe('parent container moved, child target same', () => {
     });
     const score = computeConfidenceScore(signals);
     // 0.35*1 + 0.10 + 0.05*0.4 + 0.10*0.2 = 0.35 + 0.10 + 0.02 + 0.02 = 0.49
-    expect(score).toBeGreaterThanOrEqual(0.40);
+    expect(score).toBeGreaterThanOrEqual(0.30);
   });
 });
 
@@ -339,9 +384,9 @@ describe('parent container moved, child target same', () => {
 // ---------------------------------------------------------------------------
 
 describe('low confidence match threshold', () => {
-  it('scores between 0.40 and 0.60 should be flagged as low confidence', () => {
-    const CONFIDENT_THRESHOLD = 0.40;
-    const LOW_CONFIDENCE_BOUNDARY = 0.60;
+  it('scores between 0.30 and 0.55 should be flagged as low confidence', () => {
+    const CONFIDENT_THRESHOLD = 0.30;
+    const LOW_CONFIDENCE_BOUNDARY = 0.55;
 
     const signals = makeSignals({
       textSimilarity: 0.5,

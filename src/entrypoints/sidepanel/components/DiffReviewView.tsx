@@ -79,6 +79,7 @@ const CHANGE_TYPE_BADGE: Partial<Record<ChangeType, { label: string; className: 
   moved: { label: 'Moved', className: 'bg-blue-100 text-blue-800' },
   removed: { label: 'Removed', className: 'bg-red-100 text-red-800' },
   replaced: { label: 'Replaced', className: 'bg-orange-100 text-orange-800' },
+  context_changed: { label: 'Context changed', className: 'bg-sky-100 text-sky-800' },
   attribute_changed: { label: 'Attribute changed', className: 'bg-purple-100 text-purple-800' },
   structure_changed: { label: 'Structure changed', className: 'bg-indigo-100 text-indigo-800' },
   low_confidence_match: { label: 'Low confidence', className: 'bg-gray-100 text-gray-700' },

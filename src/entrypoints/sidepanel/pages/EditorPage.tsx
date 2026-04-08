@@ -782,6 +782,32 @@ export function EditorPage({
   }, [loadProject, projectId]);
 
   useEffect(() => {
+    const handleScreenshotRefresh = (message: unknown): void => {
+      if (
+        typeof message !== 'object' ||
+        message === null ||
+        !('type' in message) ||
+        (message as { type: string }).type !== 'DIFF_SCREENSHOTS_PROGRESS' ||
+        !('payload' in message)
+      ) {
+        return;
+      }
+
+      const payload = (message as { payload: { projectId: string; status: string; updatedCount?: number } }).payload;
+      if (payload.projectId !== projectId) return;
+
+      if (payload.status === 'complete' && (payload.updatedCount ?? 0) > 0) {
+        void loadProject();
+      }
+    };
+
+    browser.runtime.onMessage.addListener(handleScreenshotRefresh);
+    return () => {
+      browser.runtime.onMessage.removeListener(handleScreenshotRefresh);
+    };
+  }, [loadProject, projectId]);
+
+  useEffect(() => {
     if (skipNextPersistRef.current) {
       skipNextPersistRef.current = false;
       return;
@@ -1011,6 +1037,11 @@ export function EditorPage({
       acceptedItems,
     );
 
+    // Collect step IDs that were accepted (changed -> accepted) for screenshot refresh
+    const acceptedStepIds = acceptedItems
+      .filter((item) => item.status === 'changed' && item.reviewDecision === 'accepted')
+      .map((item) => item.stepId);
+
     try {
       await commitDiffReviewResult({
         originalProject,
@@ -1026,6 +1057,20 @@ export function EditorPage({
           await restoreCommittedDiffProject(previousProject, previousSteps);
         },
       });
+
+      // Trigger background screenshot refresh for accepted steps (best-effort, non-blocking).
+      // Pass the active tab ID so the background can capture directly without navigating.
+      if (acceptedStepIds.length > 0) {
+        void browser.tabs.query({ active: true, lastFocusedWindow: true }).then((tabs) => {
+          const activeTabId = typeof tabs[0]?.id === 'number' ? tabs[0].id : undefined;
+          return browser.runtime.sendMessage({
+            type: 'REFRESH_DIFF_SCREENSHOTS',
+            payload: { projectId: originalProject.id, stepIds: acceptedStepIds, activeTabId },
+          });
+        }).catch(() => {
+          // Not critical -- steps still have old screenshots as fallback
+        });
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to apply guide changes');
     }
@@ -1048,11 +1093,17 @@ export function EditorPage({
 
     const originalProject = projectRef.current;
     const originalEditorSteps = editorStateRef.current.steps;
+    const reviewItems = diffReviewStateRef.current.items;
     const { nextProject, appliedCount } = buildAppliedDiffReviewProject(
       originalProject,
       originalEditorSteps,
-      diffReviewStateRef.current.items,
+      reviewItems,
     );
+
+    // Collect step IDs that were accepted (changed -> accepted) for screenshot refresh
+    const acceptedStepIds = reviewItems
+      .filter((item) => item.status === 'changed' && item.reviewDecision === 'accepted')
+      .map((item) => item.stepId);
 
     try {
       await commitDiffReviewResult({
@@ -1069,6 +1120,20 @@ export function EditorPage({
           await restoreCommittedDiffProject(previousProject, previousSteps);
         },
       });
+
+      // Trigger background screenshot refresh for accepted steps (best-effort, non-blocking).
+      // Pass the active tab ID so the background can capture directly without navigating.
+      if (acceptedStepIds.length > 0) {
+        void browser.tabs.query({ active: true, lastFocusedWindow: true }).then((tabs) => {
+          const activeTabId = typeof tabs[0]?.id === 'number' ? tabs[0].id : undefined;
+          return browser.runtime.sendMessage({
+            type: 'REFRESH_DIFF_SCREENSHOTS',
+            payload: { projectId: originalProject.id, stepIds: acceptedStepIds, activeTabId },
+          });
+        }).catch(() => {
+          // Not critical -- steps still have old screenshots as fallback
+        });
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to apply guide changes');
     }

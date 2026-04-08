@@ -9,6 +9,7 @@ export type ChangeType =
   | 'replaced'
   | 'attribute_changed'
   | 'structure_changed'
+  | 'context_changed'
   | 'low_confidence_match';
 
 export interface TextChangeDetail {
@@ -43,6 +44,12 @@ export interface StructureChangeDetail {
   description: string;
 }
 
+export interface ContextChangeDetail {
+  type: 'context_changed';
+  oldParentLabel: string | null;
+  newParentLabel: string | null;
+}
+
 export interface LowConfidenceDetail {
   type: 'low_confidence_match';
   confidence: number;
@@ -54,6 +61,7 @@ export type ChangeDetail =
   | AttributeChangeDetail
   | ReplacedDetail
   | StructureChangeDetail
+  | ContextChangeDetail
   | LowConfidenceDetail;
 
 export interface DiffDiagnostics {
@@ -95,6 +103,7 @@ export interface DiffCheckInput {
     role: string | null;
     ariaLabel: string | null;
     textSnippet: string | null;
+    nearestLandmarkLabel: string | null;
   } | null;
   originalBoundingRect: {
     top: number;

@@ -107,6 +107,64 @@ export function resolveCaptureElement(element: Element): Element | null {
   return null;
 }
 
+/**
+ * Semantic HTML tags that are likely to be meaningful containers.
+ * Used to find the nearest "landmark" ancestor for better context.
+ */
+const SEMANTIC_CONTAINER_TAGS = new Set([
+  'section', 'article', 'nav', 'header', 'main', 'aside',
+  'li', 'td', 'th', 'tr', 'ul', 'ol',
+  'dialog', 'details', 'summary', 'figure',
+]);
+
+/**
+ * Walk up to 5 ancestor levels to find the nearest semantic container's label.
+ * Returns aria-label, data-testid, or short text content of the nearest
+ * landmark element. Used to identify "column names" for Kanban moves, etc.
+ */
+function findNearestLandmarkLabel(element: Element): string | null {
+  let el: Element | null = element.parentElement;
+  for (let depth = 0; depth < 5 && el; depth++) {
+    if (el.tagName === 'BODY' || el.tagName === 'HTML') break;
+
+    // 1. aria-label is the most reliable
+    const ariaLabel = el.getAttribute('aria-label');
+    if (ariaLabel?.trim()) return ariaLabel.trim().slice(0, 60);
+
+    const role = el.getAttribute('role');
+    const dataTestId = el.getAttribute('data-testid');
+    const tag = el.tagName.toLowerCase();
+
+    if (role || dataTestId || SEMANTIC_CONTAINER_TAGS.has(tag)) {
+      // 2. Look for a heading inside the container
+      const heading = el.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"]');
+      if (heading) {
+        const headingText = (heading as HTMLElement).innerText?.replace(/\s+/g, ' ').trim();
+        if (headingText && headingText.length > 0 && headingText.length <= 80) {
+          return headingText.slice(0, 60);
+        }
+      }
+
+      // 3. Short direct text content
+      const htmlEl = el instanceof HTMLElement ? el : null;
+      const text = htmlEl?.innerText?.replace(/\s+/g, ' ').trim() ?? '';
+      if (text && text.length > 0 && text.length <= 80) return text.slice(0, 60);
+
+      // 4. For long text containers, use the first line
+      if (text && text.length > 80) {
+        const firstLine = text.split(/[\n\r]/).find((line: string) => line.trim().length > 0)?.trim();
+        if (firstLine && firstLine.length <= 60) return firstLine;
+      }
+
+      if (dataTestId) return dataTestId;
+      if (role) return role;
+    }
+
+    el = el.parentElement;
+  }
+  return null;
+}
+
 export function extractParentContext(element: Element): ParentContext | null {
   const parent = element.parentElement;
   if (!parent || parent.tagName === 'BODY' || parent.tagName === 'HTML') {
@@ -118,6 +176,7 @@ export function extractParentContext(element: Element): ParentContext | null {
     role: parent.getAttribute('role'),
     ariaLabel: parent.getAttribute('aria-label'),
     textSnippet: toTextSnippet(parent.textContent, 100),
+    nearestLandmarkLabel: findNearestLandmarkLabel(element),
   };
 }
 

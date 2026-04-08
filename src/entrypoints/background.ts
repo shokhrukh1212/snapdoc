@@ -632,6 +632,229 @@ export default defineBackground(() => {
     }
   }
 
+  /**
+   * Capture a screenshot of a single step from a specific tab (already loaded).
+   * Scrolls the element into view, captures the tab, and crops.
+   */
+  async function captureStepScreenshotFromTab(
+    tabId: number,
+    step: CapturedStep,
+  ): Promise<{ screenshotDataUrl: string; croppedScreenshotDataUrl: string | null } | null> {
+    try {
+      const scriptResult = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: (selector: string) => {
+          try {
+            const el = document.querySelector(selector) as HTMLElement | null;
+            if (!el) return null;
+            el.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+            const r = el.getBoundingClientRect();
+            return {
+              rect: {
+                top: r.top,
+                left: r.left,
+                width: r.width,
+                height: r.height,
+                right: r.right,
+                bottom: r.bottom,
+                pageTop: r.top + window.scrollY,
+                pageLeft: r.left + window.scrollX,
+                pageRight: r.right + window.scrollX,
+                pageBottom: r.bottom + window.scrollY,
+              },
+              devicePixelRatio: window.devicePixelRatio || 1,
+            };
+          } catch {
+            return null;
+          }
+        },
+        args: [step.selector],
+      });
+
+      const result = scriptResult[0]?.result;
+      if (!result) return null;
+
+      const loadedTab = await chrome.tabs.get(tabId);
+      const screenshotDataUrl = await chrome.tabs.captureVisibleTab(
+        loadedTab.windowId,
+        { format: 'jpeg', quality: 85 },
+      );
+
+      const croppedScreenshotDataUrl = await cropViaOffscreen(
+        step.id,
+        screenshotDataUrl,
+        result.rect,
+        result.devicePixelRatio,
+      );
+
+      return { screenshotDataUrl, croppedScreenshotDataUrl };
+    } catch {
+      return null;
+    }
+  }
+
+  async function handleRefreshDiffScreenshots(
+    projectId: string,
+    stepIds: string[],
+    activeTabId?: number,
+  ): Promise<void> {
+    const PAGE_LOAD_TIMEOUT_MS = 15_000;
+    const POST_LOAD_DELAY_MS = 1_000;
+
+    function waitForTabLoadLocal(tabId: number): Promise<void> {
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          chrome.tabs.onUpdated.removeListener(listener);
+          reject(new Error(`Page load timed out after ${PAGE_LOAD_TIMEOUT_MS}ms`));
+        }, PAGE_LOAD_TIMEOUT_MS);
+        const listener = (id: number, changeInfo: chrome.tabs.TabChangeInfo) => {
+          if (id === tabId && changeInfo.status === 'complete') {
+            clearTimeout(timer);
+            chrome.tabs.onUpdated.removeListener(listener);
+            resolve();
+          }
+        };
+        chrome.tabs.onUpdated.addListener(listener);
+      });
+    }
+
+    await notifyRuntime({
+      type: 'DIFF_SCREENSHOTS_PROGRESS',
+      payload: { projectId, status: 'refreshing' },
+    });
+
+    try {
+      const project = await getProject(projectId);
+      if (!project) {
+        await notifyRuntime({
+          type: 'DIFF_SCREENSHOTS_PROGRESS',
+          payload: { projectId, status: 'error', error: 'Project not found' },
+        });
+        return;
+      }
+
+      const targetStepIds = new Set(stepIds);
+      const targetSteps = project.steps.filter((s) => targetStepIds.has(s.id));
+      if (targetSteps.length === 0) {
+        await notifyRuntime({
+          type: 'DIFF_SCREENSHOTS_PROGRESS',
+          payload: { projectId, status: 'complete', updatedCount: 0 },
+        });
+        return;
+      }
+
+      const updatedStepsMap = new Map<string, Partial<CapturedStep>>();
+
+      // Determine which steps can be captured from the active tab (no navigation needed).
+      // When an activeTabId is provided, query its current URL and match it against steps.
+      let activeTabUrl: string | null = null;
+      if (typeof activeTabId === 'number') {
+        const activeTabInfo = await chrome.tabs.get(activeTabId).catch(() => undefined);
+        activeTabUrl = activeTabInfo?.url ?? null;
+      }
+
+      const normalizeUrl = (url: string) => {
+        try {
+          const u = new URL(url);
+          u.hash = '';
+          return u.toString().replace(/\/$/, '');
+        } catch {
+          return url;
+        }
+      };
+
+      const stepsForActiveTab: CapturedStep[] = [];
+      const stepsNeedingNavigation: CapturedStep[] = [];
+
+      for (const step of targetSteps) {
+        if (!step.selector) continue;
+        const stepUrlNorm = normalizeUrl(step.url);
+        const activeUrlNorm = activeTabUrl ? normalizeUrl(activeTabUrl) : null;
+
+        if (activeTabId !== undefined && activeUrlNorm === stepUrlNorm) {
+          stepsForActiveTab.push(step);
+        } else {
+          stepsNeedingNavigation.push(step);
+        }
+      }
+
+      // Phase 1: Capture from active tab (preserves client-side state)
+      for (const step of stepsForActiveTab) {
+        const captured = await captureStepScreenshotFromTab(activeTabId!, step);
+        if (captured) {
+          updatedStepsMap.set(step.id, captured);
+        }
+      }
+
+      // Phase 2: Capture remaining steps by navigating a background tab
+      if (stepsNeedingNavigation.length > 0) {
+        // Group by URL to minimize navigations
+        const urlGroups = new Map<string, CapturedStep[]>();
+        for (const step of stepsNeedingNavigation) {
+          const existing = urlGroups.get(step.url) ?? [];
+          existing.push(step);
+          urlGroups.set(step.url, existing);
+        }
+
+        const bgTab = await chrome.tabs.create({ url: 'about:blank', active: false });
+        if (typeof bgTab.id !== 'number') {
+          throw new Error('Failed to create background tab for screenshot refresh');
+        }
+
+        try {
+          for (const [url, steps] of urlGroups) {
+            await chrome.tabs.update(bgTab.id, { url });
+            await waitForTabLoadLocal(bgTab.id);
+            await delay(POST_LOAD_DELAY_MS);
+
+            for (const step of steps) {
+              const captured = await captureStepScreenshotFromTab(bgTab.id, step);
+              if (captured) {
+                updatedStepsMap.set(step.id, captured);
+              } else {
+                console.warn('[Snapdoc] Screenshot refresh failed for step', { stepId: step.id });
+              }
+            }
+          }
+        } finally {
+          await chrome.tabs.remove(bgTab.id).catch(() => undefined);
+        }
+      }
+
+      if (updatedStepsMap.size > 0) {
+        const freshProject = await getProject(projectId);
+        if (freshProject) {
+          const updatedProject = {
+            ...freshProject,
+            updatedAt: Date.now(),
+            steps: freshProject.steps.map((s) => {
+              const update = updatedStepsMap.get(s.id);
+              return update ? { ...s, ...update } : s;
+            }),
+          };
+          await saveProject(updatedProject);
+        }
+      }
+
+      await notifyRuntime({
+        type: 'DIFF_SCREENSHOTS_PROGRESS',
+        payload: { projectId, status: 'complete', updatedCount: updatedStepsMap.size },
+      });
+
+      console.debug('[Snapdoc] Screenshot refresh complete', {
+        projectId,
+        updatedCount: updatedStepsMap.size,
+      });
+    } catch (error) {
+      const message = getErrorMessage(error, 'Screenshot refresh failed');
+      console.error('[Snapdoc] Screenshot refresh failed', { projectId, error });
+      await notifyRuntime({
+        type: 'DIFF_SCREENSHOTS_PROGRESS',
+        payload: { projectId, status: 'error', error: message },
+      });
+    }
+  }
+
   async function handleStartCapture(): Promise<void> {
     try {
       const resolvedCaptureTab = await resolveCaptureTab();
@@ -1005,6 +1228,14 @@ export default defineBackground(() => {
 
       case "GENERATE_CAPTIONS":
         void generateAndApplyCaptions(message.payload.projectId);
+        return false;
+
+      case "REFRESH_DIFF_SCREENSHOTS":
+        void handleRefreshDiffScreenshots(
+          message.payload.projectId,
+          message.payload.stepIds,
+          message.payload.activeTabId,
+        );
         return false;
 
       default:

@@ -129,6 +129,26 @@ export interface GenerateCaptionsMessage {
   };
 }
 
+export interface RefreshDiffScreenshotsMessage {
+  type: 'REFRESH_DIFF_SCREENSHOTS';
+  payload: {
+    projectId: string;
+    stepIds: string[];
+    /** Active tab ID to capture screenshots from directly, without navigation */
+    activeTabId?: number;
+  };
+}
+
+export interface DiffScreenshotsProgressMessage {
+  type: 'DIFF_SCREENSHOTS_PROGRESS';
+  payload: {
+    projectId: string;
+    status: 'refreshing' | 'complete' | 'error';
+    updatedCount?: number;
+    error?: string;
+  };
+}
+
 export interface CaptionProgressMessage {
   type: 'CAPTION_PROGRESS';
   payload: {
@@ -147,11 +167,13 @@ export type SnapdocMessage =
   | ClickCapturedMessage
   | DiffCheckResultMessage
   | DiffCheckStepMessage
+  | DiffScreenshotsProgressMessage
   | GenerateCaptionsMessage
   | InjectAnnotationMessage
   | NavigationDetectedMessage
   | OpenLibraryInSidePanelMessage
   | RecaptureCompleteMessage
+  | RefreshDiffScreenshotsMessage
   | RemoveAnnotationMessage
   | ScreenshotReadyMessage
   | StartRecaptureMessage

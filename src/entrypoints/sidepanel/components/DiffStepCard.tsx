@@ -55,6 +55,7 @@ function getPrimaryStatusLabel(
   if (changeTypes.includes('text_changed') && changeTypes.includes('moved')) return 'Text & Moved';
   if (changeTypes.includes('text_changed')) return 'Text changed';
   if (changeTypes.includes('moved')) return 'Moved';
+  if (changeTypes.includes('context_changed')) return 'Context changed';
   if (changeTypes.includes('attribute_changed')) return 'Attribute changed';
   if (changeTypes.includes('structure_changed')) return 'Structure changed';
 
