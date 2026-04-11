@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import type { CapturedStep } from '../../../types/step';
 import { Modal } from './Modal';
+import { getStepCardAnnotationBounds } from './StepCard';
 
 interface ScreenshotLightboxProps {
   open: boolean;
@@ -41,6 +42,9 @@ export function ScreenshotLightbox({
   const currentStep = steps[currentIndex];
   const imageUrl =
     currentStep?.screenshotDataUrl ?? currentStep?.croppedScreenshotDataUrl ?? null;
+  const detailAnnotationBounds = currentStep
+    ? getStepCardAnnotationBounds(currentStep).detail
+    : null;
 
   return (
     <Modal
@@ -51,7 +55,7 @@ export function ScreenshotLightbox({
       description={currentStep?.userEditedCaption ?? currentStep?.caption ?? undefined}
     >
       <div className="space-y-4">
-        <div className="overflow-hidden rounded-[24px] bg-gray-100">
+        <div className="relative overflow-hidden rounded-[24px] bg-gray-100">
           {imageUrl ? (
             <img
               src={imageUrl}
@@ -63,6 +67,18 @@ export function ScreenshotLightbox({
               Screenshot unavailable
             </div>
           )}
+          {imageUrl && detailAnnotationBounds ? (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute rounded-[4px] border-2 border-amber-400 bg-amber-400/15 shadow-[0_0_0_1px_rgba(251,191,36,0.24)]"
+              style={{
+                left: `${detailAnnotationBounds.x}%`,
+                top: `${detailAnnotationBounds.y}%`,
+                width: `${detailAnnotationBounds.width}%`,
+                height: `${detailAnnotationBounds.height}%`,
+              }}
+            />
+          ) : null}
         </div>
 
         <div className="flex items-center justify-between gap-3">

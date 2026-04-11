@@ -1,6 +1,11 @@
 import type { DiffReviewItem } from '../types/diff';
 import type { CapturedStep, SnapdocProject } from '../types/step';
-import { applyReviewedDiffItems, getAcceptDecision, getRejectDecision } from './diff-review';
+import {
+  applyReviewDecision,
+  applyReviewedDiffItems,
+  getAcceptDecision,
+  getRejectDecision,
+} from './diff-review';
 
 export interface DiffReviewUndoContext {
   originalProject: SnapdocProject;
@@ -26,13 +31,12 @@ export function applyBulkDecision(
   return items.map((item) =>
     item.status === 'unchanged'
       ? item
-      : {
-          ...item,
-          reviewDecision:
-            kind === 'accept'
-              ? getAcceptDecision(item.status)
-              : getRejectDecision(item.status),
-        },
+      : applyReviewDecision(
+          item,
+          kind === 'accept'
+            ? getAcceptDecision(item.status)
+            : getRejectDecision(item.status),
+        ),
   );
 }
 

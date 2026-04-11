@@ -5,7 +5,13 @@ import {
   isReviewableItem,
 } from '../../../lib/diff-review';
 import { getResolvedCaption } from '../../../lib/step-editor';
-import type { ChangeType, DiffReviewItem, DiffReviewSummary, WordDiffPart } from '../../../types/diff';
+import type {
+  DiffAfterPreviewFailureReason,
+  DiffPrimaryType,
+  DiffReviewItem,
+  DiffReviewSummary,
+  WordDiffPart,
+} from '../../../types/diff';
 
 interface DiffReviewViewProps {
   items: DiffReviewItem[];
@@ -18,6 +24,11 @@ interface DiffReviewViewProps {
   onRejectAll: () => void;
   onUndo: () => void;
   onApplyChanges: () => void;
+  onRetryAllScreenshots?: () => void;
+  onRetryStepScreenshot?: (stepId: string) => void;
+  disableAcceptAll?: boolean;
+  disableApplyChanges?: boolean;
+  isRetryingScreenshots?: boolean;
   onCancel: () => void;
 }
 
@@ -69,44 +80,36 @@ function renderWordDiff(parts: WordDiffPart[]) {
 }
 
 function getImageUrl(item: DiffReviewItem, side: 'before' | 'after'): string | null {
+  if (side === 'after' && item.afterPreviewStatus === 'unavailable') {
+    return null;
+  }
   const step = side === 'before' ? item.before : item.after;
   return step?.croppedScreenshotDataUrl ?? step?.screenshotDataUrl ?? null;
 }
 
-/** Map a ChangeType to a short human-readable badge label and color. */
-const CHANGE_TYPE_BADGE: Partial<Record<ChangeType, { label: string; className: string }>> = {
-  text_changed: { label: 'Text changed', className: 'bg-amber-100 text-amber-800' },
-  moved: { label: 'Moved', className: 'bg-blue-100 text-blue-800' },
+const PRIMARY_BADGE: Partial<Record<DiffPrimaryType, { label: string; className: string }>> = {
+  title_changed: { label: 'Title changed', className: 'bg-amber-100 text-amber-800' },
+  status_changed: { label: 'Status changed', className: 'bg-blue-100 text-blue-800' },
+  assignee_removed: { label: 'Assignee removed', className: 'bg-red-100 text-red-800' },
+  assignee_changed: { label: 'Assignee changed', className: 'bg-orange-100 text-orange-800' },
+  button_changed: { label: 'Button changed', className: 'bg-amber-100 text-amber-800' },
+  field_changed: { label: 'Field changed', className: 'bg-amber-100 text-amber-800' },
   removed: { label: 'Removed', className: 'bg-red-100 text-red-800' },
   replaced: { label: 'Replaced', className: 'bg-orange-100 text-orange-800' },
   context_changed: { label: 'Context changed', className: 'bg-sky-100 text-sky-800' },
-  attribute_changed: { label: 'Attribute changed', className: 'bg-purple-100 text-purple-800' },
-  structure_changed: { label: 'Structure changed', className: 'bg-indigo-100 text-indigo-800' },
-  low_confidence_match: { label: 'Low confidence', className: 'bg-gray-100 text-gray-700' },
+  text_changed: { label: 'Text changed', className: 'bg-amber-100 text-amber-800' },
+  invalid: { label: 'Invalid', className: 'bg-gray-100 text-gray-700' },
 };
 
-/** Render structured change type badges for a review item. */
-function ChangeTypeBadges({ changeTypes }: { changeTypes: ChangeType[] | undefined }) {
-  if (!changeTypes || changeTypes.length === 0) return null;
-
-  // Deduplicate and filter to known types that have display config
-  const displayed = [...new Set(changeTypes)].filter((ct) => ct in CHANGE_TYPE_BADGE);
-  if (displayed.length === 0) return null;
-
+function PrimaryBadge({ primary }: { primary: DiffReviewItem['primary'] }) {
+  if (!primary || !(primary in PRIMARY_BADGE)) return null;
+  const badge = PRIMARY_BADGE[primary]!;
   return (
-    <div className="flex flex-wrap gap-1">
-      {displayed.map((ct) => {
-        const badge = CHANGE_TYPE_BADGE[ct]!;
-        return (
-          <span
-            key={ct}
-            className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${badge.className}`}
-          >
-            {badge.label}
-          </span>
-        );
-      })}
-    </div>
+    <span
+      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${badge.className}`}
+    >
+      {badge.label}
+    </span>
   );
 }
 
@@ -125,6 +128,25 @@ function ConfidenceWarning({ confidence }: { confidence: number | null | undefin
   );
 }
 
+function formatAfterPreviewFailureReason(
+  reason: DiffAfterPreviewFailureReason | null | undefined,
+): string | null {
+  switch (reason) {
+    case 'container_not_found':
+      return 'Could not locate the surrounding card for the updated UI.';
+    case 'slot_not_found':
+      return 'Could not locate the updated semantic slot on the page.';
+    case 'selector_miss':
+      return 'Could not re-resolve the updated element from the page.';
+    case 'capture_failed':
+      return 'Snapdoc found the change, but the screenshot capture failed.';
+    case 'navigation_failed':
+      return 'Snapdoc could not load the page needed for this screenshot.';
+    default:
+      return null;
+  }
+}
+
 function DiffPane({
   label,
   imageUrl,
@@ -134,6 +156,7 @@ function DiffPane({
   useDiff = false,
   isChangePane = false,
   changeSummary,
+  emptyStateMessage,
 }: {
   label: string;
   imageUrl: string | null;
@@ -143,6 +166,7 @@ function DiffPane({
   useDiff?: boolean;
   isChangePane?: boolean;
   changeSummary?: string | null;
+  emptyStateMessage?: string;
 }) {
   return (
     <div className={`rounded-[12px] border p-3 ${tintClassName}`}>
@@ -158,7 +182,7 @@ function DiffPane({
           />
         ) : (
           <div className="flex h-[180px] items-center justify-center bg-[var(--snapdoc-page-bg)] text-[13px] text-[var(--snapdoc-text-secondary)]">
-            Screenshot unavailable
+            {emptyStateMessage ?? 'Screenshot unavailable'}
           </div>
         )}
       </div>
@@ -177,6 +201,19 @@ function DiffPane({
   );
 }
 
+function ContainerNote({ item }: { item: DiffReviewItem }) {
+  if (!item.containerContext?.containerMoved) return null;
+
+  const from = item.containerContext.movedFrom ?? 'previous section';
+  const to = item.containerContext.movedTo ?? 'new section';
+
+  return (
+    <p className="text-[12px] text-sky-700">
+      Container moved from '{from}' to '{to}'
+    </p>
+  );
+}
+
 export function DiffReviewView({
   items,
   summary: providedSummary,
@@ -188,6 +225,11 @@ export function DiffReviewView({
   onRejectAll,
   onUndo,
   onApplyChanges,
+  onRetryAllScreenshots,
+  onRetryStepScreenshot,
+  disableAcceptAll = false,
+  disableApplyChanges = false,
+  isRetryingScreenshots = false,
   onCancel,
 }: DiffReviewViewProps) {
   const summary = useMemo(
@@ -198,6 +240,18 @@ export function DiffReviewView({
   const hasNoChanges = summary.changedCount === 0;
   const allReviewed =
     summary.reviewableCount > 0 && summary.reviewedCount >= summary.reviewableCount;
+  const hasUnavailableScreenshots = items.some(
+    (item) => item.status === 'changed' && item.afterPreviewStatus !== 'available',
+  );
+  const acceptedPreviewBlockerCount = items.filter(
+    (item) =>
+      item.status === 'changed'
+      && item.reviewDecision === 'accepted'
+      && item.afterPreviewStatus !== 'available',
+  ).length;
+  const totalPreviewBlockerCount = items.filter(
+    (item) => item.status === 'changed' && item.afterPreviewStatus !== 'available',
+  ).length;
   const selectedItem =
     items.find((item) => item.stepId === selectedReviewStepId && isReviewableItem(item)) ?? null;
   const matchingStepsLabel = `${summary.totalSteps} step${summary.totalSteps === 1 ? '' : 's'} match`;
@@ -338,12 +392,23 @@ export function DiffReviewView({
               </button>
             ) : (
               <>
+                {hasUnavailableScreenshots && onRetryAllScreenshots ? (
+                  <button
+                    type="button"
+                    onClick={onRetryAllScreenshots}
+                    disabled={isRetryingScreenshots}
+                    className="snap-focus-ring snap-ghost-button rounded-xl border border-[var(--snapdoc-border)] px-4 py-2 text-[13px] font-medium text-[#525252] disabled:cursor-not-allowed disabled:text-[var(--snapdoc-text-muted)]"
+                  >
+                    {isRetryingScreenshots ? 'Retrying Screenshots...' : 'Retry Screenshots'}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={allReviewed ? onApplyChanges : onAcceptAll}
+                  disabled={allReviewed ? disableApplyChanges : disableAcceptAll}
                   className={`snap-focus-ring snap-primary-button rounded-xl px-4 py-2 text-[13px] font-semibold text-white ${
                     allReviewed ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-[var(--snapdoc-accent)]'
-                  }`}
+                  } disabled:cursor-not-allowed disabled:opacity-50`}
                 >
                   {allReviewed ? 'Apply Changes' : 'Accept All'}
                 </button>
@@ -371,6 +436,19 @@ export function DiffReviewView({
             <p className="text-[12px] font-medium text-[#6B7280]">
               {summary.reviewedCount} of {summary.reviewableCount} changes reviewed
             </p>
+            {acceptedPreviewBlockerCount > 0 ? (
+              <p className="text-[12px] font-medium text-amber-700">
+                {acceptedPreviewBlockerCount === 1
+                  ? '1 accepted change is still missing an after screenshot.'
+                  : `${acceptedPreviewBlockerCount} accepted changes are still missing after screenshots.`}
+              </p>
+            ) : totalPreviewBlockerCount > 0 ? (
+              <p className="text-[12px] font-medium text-amber-700">
+                {totalPreviewBlockerCount === 1
+                  ? '1 change is still missing an after screenshot.'
+                  : `${totalPreviewBlockerCount} changes are still missing after screenshots.`}
+              </p>
+            ) : null}
             <div className="h-1 w-full overflow-hidden rounded-[2px] bg-[#E5E7EB]">
               <div
                 className="h-full rounded-[2px] bg-[var(--snapdoc-accent)] transition-[width] duration-300 ease-out"
@@ -433,10 +511,28 @@ export function DiffReviewView({
                         <p className="text-[13px] font-semibold text-[var(--snapdoc-text-primary)]">
                           Step {index + 1}
                         </p>
-                        <ChangeTypeBadges changeTypes={item.changeTypes} />
+                        <PrimaryBadge primary={item.primary} />
+                        <ContainerNote item={item} />
                         <ConfidenceWarning confidence={item.matchConfidence} />
+                        {item.afterPreviewStatus === 'unavailable' && item.afterPreviewFailureReason ? (
+                          <p className="text-[12px] text-amber-700">
+                            {formatAfterPreviewFailureReason(item.afterPreviewFailureReason)}
+                          </p>
+                        ) : null}
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
+                        {item.afterPreviewStatus !== 'available' && onRetryStepScreenshot ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onRetryStepScreenshot(item.stepId);
+                            }}
+                            disabled={isRetryingScreenshots}
+                            className="snap-focus-ring rounded-xl border border-[var(--snapdoc-border)] px-3 py-2 text-[13px] font-medium text-[#525252] transition hover:bg-[var(--snapdoc-page-bg)] disabled:cursor-not-allowed disabled:text-[var(--snapdoc-text-muted)]"
+                          >
+                            {isRetryingScreenshots ? 'Retrying...' : 'Retry Screenshot'}
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           onClick={() => {
@@ -477,6 +573,13 @@ export function DiffReviewView({
                         useDiff
                         isChangePane
                         changeSummary={item.changeSummary}
+                        emptyStateMessage={
+                          item.afterPreviewStatus === 'pending'
+                            ? 'Capturing after screenshot...'
+                            : item.afterPreviewStatus === 'unavailable'
+                              ? 'After screenshot unavailable'
+                              : undefined
+                        }
                       />
                     </div>
                   </div>

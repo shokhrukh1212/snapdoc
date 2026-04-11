@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  applyReviewDecision,
   buildDiffReviewSummary,
   getAcceptDecision,
   getRejectDecision,
@@ -15,11 +16,17 @@ import {
   settleDiffCheckProgress,
 } from '../../lib/diff-check-progress';
 import {
+  captureDiffReviewPreviews,
   getDiffReviewErrorMessage,
+  markDiffReviewItemsPendingPreviewCapture,
   runDiffReviewCheck,
 } from '../../lib/diff-review-check';
 import { getProject } from '../../lib/storage';
-import type { DiffReviewDecision, DiffReviewItem } from '../../types/diff';
+import type {
+  DiffCaptureProgressPhase,
+  DiffReviewDecision,
+  DiffReviewItem,
+} from '../../types/diff';
 import type { BoundingRect, CapturedStep, SnapdocProject } from '../../types/step';
 import { ConfirmDialog } from '../sidepanel/components/ConfirmDialog';
 import { DiffReviewView } from '../sidepanel/components/DiffReviewView';
@@ -80,6 +87,55 @@ function SpinnerIcon() {
 interface DiffReviewSnapshot {
   items: DiffReviewItem[];
   selectedReviewStepId: string | null;
+}
+
+interface DiffCaptureProgressState {
+  phase: DiffCaptureProgressPhase;
+  completedSteps: number;
+  totalSteps: number;
+  currentUrl: string | null;
+  error: string | null;
+}
+
+const INITIAL_DIFF_CAPTURE_PROGRESS: DiffCaptureProgressState = {
+  phase: 'comparing',
+  completedSteps: 0,
+  totalSteps: 0,
+  currentUrl: null,
+  error: null,
+};
+
+function getPreviewCapturePhaseLabel(phase: DiffCaptureProgressPhase): string {
+  switch (phase) {
+    case 'capturing':
+      return 'Capturing screenshots';
+    case 'restoring':
+      return 'Restoring page';
+    case 'comparing':
+    default:
+      return 'Comparing UI';
+  }
+}
+
+function getUnavailablePreviewStepIds(items: DiffReviewItem[]): string[] {
+  return items
+    .filter((item) => item.status === 'changed' && item.afterPreviewStatus !== 'available')
+    .map((item) => item.stepId);
+}
+
+function hasAcceptedPreviewGap(items: DiffReviewItem[]): boolean {
+  return items.some(
+    (item) =>
+      item.status === 'changed'
+      && item.reviewDecision === 'accepted'
+      && item.afterPreviewStatus !== 'available',
+  );
+}
+
+function hasAcceptAllPreviewGap(items: DiffReviewItem[]): boolean {
+  return items.some(
+    (item) => item.status === 'changed' && item.afterPreviewStatus !== 'available',
+  );
 }
 
 const EMPTY_BOUNDING_RECT: BoundingRect = {
@@ -178,6 +234,7 @@ function buildBlankStep(
     userEditedTargetElement: null,
     userNotes: null,
     captureViewport: null,
+    resolvedCapture: null,
     annotationApplied: false,
   };
 }
@@ -202,11 +259,15 @@ export function EditorPage({
     initialMode === 'diff-review' ? 'checking-diff' : 'steps',
   );
   const [diffCheckProgress, setDiffCheckProgress] = useState({ checked: 0, total: 0 });
+  const [diffCaptureProgress, setDiffCaptureProgress] = useState<DiffCaptureProgressState>(
+    INITIAL_DIFF_CAPTURE_PROGRESS,
+  );
   const [displayDiffCheckProgressPercent, setDisplayDiffCheckProgressPercent] = useState(0);
   const [permissionPromptCopy, setPermissionPromptCopy] = useState<string | null>(null);
   const [diffReviewItems, setDiffReviewItems] = useState<DiffReviewItem[]>([]);
   const [selectedReviewStepId, setSelectedReviewStepId] = useState<string | null>(null);
   const [diffUndoStack, setDiffUndoStack] = useState<DiffReviewSnapshot[]>([]);
+  const [previewRetryStepIds, setPreviewRetryStepIds] = useState<string[]>([]);
   const projectRef = useRef<SnapdocProject | null>(null);
   const initialDiffModeAttemptedRef = useRef(false);
   const diffCheckStartedAtRef = useRef<number | null>(null);
@@ -267,6 +328,62 @@ export function EditorPage({
       browser.runtime.onMessage.removeListener(handleMessage);
     };
   }, [loadProject, projectId]);
+
+  useEffect(() => {
+    const handleDiffCaptureProgress = (message: unknown): void => {
+      if (
+        typeof message !== 'object' ||
+        message === null ||
+        !('type' in message) ||
+        (message as { type: string }).type !== 'DIFF_CAPTURE_PROGRESS' ||
+        !('payload' in message)
+      ) {
+        return;
+      }
+
+      const payload = (
+        message as {
+          payload: {
+            projectId: string;
+            phase: DiffCaptureProgressPhase;
+            completedSteps: number;
+            totalSteps: number;
+            currentUrl: string | null;
+            error?: string;
+          };
+        }
+      ).payload;
+
+      if (payload.projectId !== projectId) {
+        return;
+      }
+
+      setDiffCaptureProgress({
+        phase: payload.phase,
+        completedSteps: payload.completedSteps,
+        totalSteps: payload.totalSteps,
+        currentUrl: payload.currentUrl,
+        error: payload.error ?? null,
+      });
+
+      if (payload.phase === 'capturing') {
+        const capturePercent =
+          payload.totalSteps === 0
+            ? 95
+            : 70 + (payload.completedSteps / payload.totalSteps) * 25;
+        setDisplayDiffCheckProgressPercent((current) => Math.max(current, capturePercent));
+      }
+
+      if (payload.phase === 'restoring') {
+        setDisplayDiffCheckProgressPercent((current) => Math.max(current, 97));
+      }
+    };
+
+    browser.runtime.onMessage.addListener(handleDiffCaptureProgress);
+    return () => {
+      browser.runtime.onMessage.removeListener(handleDiffCaptureProgress);
+    };
+  }, [projectId]);
 
   async function persistTitle(nextTitle: string): Promise<void> {
     if (!projectId) {
@@ -407,6 +524,11 @@ export function EditorPage({
   }
 
   const diffSummary = buildDiffReviewSummary(diffReviewItems);
+  const unavailablePreviewStepIds = getUnavailablePreviewStepIds(diffReviewItems);
+  const isRetryingPreviewCapture = previewRetryStepIds.length > 0;
+  const isAcceptAllBlocked = hasAcceptAllPreviewGap(diffReviewItems);
+  const isApplyBlocked = hasAcceptedPreviewGap(diffReviewItems);
+  const diffCapturePhaseLabel = getPreviewCapturePhaseLabel(diffCaptureProgress.phase);
 
   const startDiffReview = useCallback(async () => {
     if (!projectId) {
@@ -419,6 +541,7 @@ export function EditorPage({
     setIsCheckingForChanges(true);
     setEditorMode('checking-diff');
     setDiffCheckProgress({ checked: 0, total: 0 });
+    setDiffCaptureProgress(INITIAL_DIFF_CAPTURE_PROGRESS);
     setDisplayDiffCheckProgressPercent(getDiffCheckInProgressPercent(0, 0));
 
     try {
@@ -429,6 +552,10 @@ export function EditorPage({
           }
 
           setDiffCheckProgress({ checked: checkedCount, total });
+          setDiffCaptureProgress((current) => ({
+            ...current,
+            phase: 'comparing',
+          }));
           setDisplayDiffCheckProgressPercent((current) =>
             Math.max(current, getDiffCheckInProgressPercent(checkedCount, total)),
           );
@@ -457,12 +584,14 @@ export function EditorPage({
       setDiffReviewItems(checked.items);
       setSelectedReviewStepId(firstReviewable);
       setDiffUndoStack([]);
+      setDiffCaptureProgress(INITIAL_DIFF_CAPTURE_PROGRESS);
       setEditorMode('diff-review');
     } catch (error) {
       if (diffCheckRunIdRef.current !== runId) {
         return;
       }
 
+      setDiffCaptureProgress(INITIAL_DIFF_CAPTURE_PROGRESS);
       setEditorMode('steps');
       setDisplayDiffCheckProgressPercent(0);
       toast.error(getDiffReviewErrorMessage(error));
@@ -499,7 +628,7 @@ export function EditorPage({
     pushDiffSnapshot();
     setDiffReviewItems((current) =>
       current.map((item) =>
-        item.stepId === stepId ? { ...item, reviewDecision: decision } : item,
+        item.stepId === stepId ? applyReviewDecision(item, decision) : item,
       ),
     );
   }
@@ -550,10 +679,64 @@ export function EditorPage({
     });
   }
 
+  async function retryDiffReviewPreviewCapture(stepIds?: string[]): Promise<void> {
+    if (!projectId) {
+      return;
+    }
+
+    const targetStepIds = stepIds ?? getUnavailablePreviewStepIds(diffReviewItems);
+    if (targetStepIds.length === 0) {
+      return;
+    }
+
+    const pendingItems = markDiffReviewItemsPendingPreviewCapture(diffReviewItems, targetStepIds);
+    setDiffReviewItems(pendingItems);
+    setPreviewRetryStepIds(targetStepIds);
+    setDiffCaptureProgress({
+      phase: 'capturing',
+      completedSteps: 0,
+      totalSteps: targetStepIds.length,
+      currentUrl: null,
+      error: null,
+    });
+
+    try {
+      const updatedItems = await captureDiffReviewPreviews(projectId, pendingItems, {
+        stepIds: targetStepIds,
+      });
+      setDiffReviewItems(updatedItems);
+
+      const failedStepIds = getUnavailablePreviewStepIds(
+        updatedItems.filter((item) => targetStepIds.includes(item.stepId)),
+      );
+
+      if (failedStepIds.length > 0) {
+        toast.error(
+          failedStepIds.length === 1
+            ? 'One screenshot is still unavailable.'
+            : `${failedStepIds.length} screenshots are still unavailable.`,
+        );
+      } else {
+        toast.success(
+          targetStepIds.length === 1
+            ? 'Screenshot updated'
+            : `${targetStepIds.length} screenshots updated`,
+        );
+      }
+    } catch (error) {
+      toast.error(getDiffReviewErrorMessage(error));
+    } finally {
+      setPreviewRetryStepIds([]);
+      setDiffCaptureProgress(INITIAL_DIFF_CAPTURE_PROGRESS);
+    }
+  }
+
   function resetDiffReviewState(): void {
     setDiffReviewItems([]);
     setSelectedReviewStepId(null);
     setDiffUndoStack([]);
+    setPreviewRetryStepIds([]);
+    setDiffCaptureProgress(INITIAL_DIFF_CAPTURE_PROGRESS);
   }
 
   function exitDiffReview(): void {
@@ -605,6 +788,10 @@ export function EditorPage({
     const originalProject = projectRef.current;
     const originalEditorSteps = projectRef.current.steps;
     const acceptedItems = applyBulkDecision(diffReviewItems, 'accept');
+    if (hasAcceptAllPreviewGap(acceptedItems)) {
+      toast.error('Capture the updated screenshots before applying all changes.');
+      return;
+    }
     const { nextProject } = buildAppliedDiffReviewProject(
       originalProject,
       originalEditorSteps,
@@ -648,6 +835,10 @@ export function EditorPage({
 
     const originalProject = projectRef.current;
     const originalEditorSteps = projectRef.current.steps;
+    if (hasAcceptedPreviewGap(diffReviewItems)) {
+      toast.error('Accepted changes still need updated screenshots before they can be applied.');
+      return;
+    }
     const { nextProject, appliedCount } = buildAppliedDiffReviewProject(
       originalProject,
       originalEditorSteps,
@@ -748,11 +939,23 @@ export function EditorPage({
                   Snapdoc is comparing your saved guide against the current UI.
                 </p>
                 <p className="mt-1 snap-type-url">
-                  Checking URL {Math.max(diffCheckProgress.checked, 0)} of {diffCheckProgress.total || guide.steps.length}
+                  {diffCaptureProgress.phase === 'comparing'
+                    ? `Checking URL ${Math.max(diffCheckProgress.checked, 0)} of ${diffCheckProgress.total || guide.steps.length}`
+                    : `${diffCapturePhaseLabel} ${Math.min(diffCaptureProgress.completedSteps, diffCaptureProgress.totalSteps)} of ${diffCaptureProgress.totalSteps}`}
                 </p>
+                {diffCaptureProgress.phase !== 'comparing' && diffCaptureProgress.currentUrl ? (
+                  <p className="mt-1 break-all text-[13px] text-[var(--snapdoc-text-secondary)]">
+                    {diffCaptureProgress.currentUrl}
+                  </p>
+                ) : null}
                 {permissionPromptCopy ? (
                   <p className="mt-3 rounded-[12px] bg-blue-50 px-4 py-3 text-[13px] text-blue-800">
                     {permissionPromptCopy}
+                  </p>
+                ) : null}
+                {diffCaptureProgress.error ? (
+                  <p className="mt-3 rounded-[12px] bg-amber-50 px-4 py-3 text-[13px] text-amber-800">
+                    {diffCaptureProgress.error}
                   </p>
                 ) : null}
               </div>
@@ -795,6 +998,19 @@ export function EditorPage({
               onApplyChanges={() => {
                 void handleApplyChanges();
               }}
+              onRetryAllScreenshots={
+                unavailablePreviewStepIds.length > 0
+                  ? () => {
+                      void retryDiffReviewPreviewCapture();
+                    }
+                  : undefined
+              }
+              onRetryStepScreenshot={(stepId) => {
+                void retryDiffReviewPreviewCapture([stepId]);
+              }}
+              disableAcceptAll={isAcceptAllBlocked || isRetryingPreviewCapture}
+              disableApplyChanges={isApplyBlocked || isRetryingPreviewCapture}
+              isRetryingScreenshots={isRetryingPreviewCapture}
               onCancel={handleCancelDiffReview}
             />
           ) : undefined

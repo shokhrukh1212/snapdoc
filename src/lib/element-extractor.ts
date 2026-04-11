@@ -1,4 +1,11 @@
-import type { ParentContext, StepElementMetadata } from '../types/step';
+import { generateSelector, isDynamicId } from './selector-generator';
+import type {
+  FieldState,
+  ParentContext,
+  SemanticContainerIdentity,
+  SemanticTargetType,
+  StepElementMetadata,
+} from '../types/step';
 
 const INTERACTIVE_SELECTOR = [
   'button',
@@ -28,6 +35,16 @@ function toTextSnippet(value: string | null | undefined, maxLength: number): str
 
   const normalized = value.replace(/\s+/g, ' ').trim();
   return normalized ? normalized.slice(0, maxLength) : null;
+}
+
+function normalizeText(value: string | null | undefined): string {
+  return value?.replace(/\s+/g, ' ').trim() ?? '';
+}
+
+function normalizeList(values: Array<string | null | undefined>): string[] {
+  return values
+    .map((value) => normalizeText(value))
+    .filter(Boolean);
 }
 
 function toBoundingRect(element: Element): StepElementMetadata['boundingRect'] {
@@ -116,6 +133,316 @@ const SEMANTIC_CONTAINER_TAGS = new Set([
   'li', 'td', 'th', 'tr', 'ul', 'ol',
   'dialog', 'details', 'summary', 'figure',
 ]);
+
+const CONTAINER_CLASS_HINT = /(card|item|task|row|panel|dialog|modal|list-item|board-item|cell|tile)/i;
+const GROUP_CLASS_HINT = /(column|lane|section|group|list|board|table|grid|toolbar|nav|sidebar)/i;
+const TITLE_HINT = /(title|name|subject|summary|heading)/i;
+const STATUS_HINT = /(status|state|stage|workflow|progress)/i;
+const ASSIGNEE_HINT = /(assignee|owner|reviewer|member|user|people|person|contact)/i;
+const USER_NAME_HINT = /^(?:[A-Z]{1,3}\s+)?[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}$/;
+
+function getStableNodeId(element: Element): string | null {
+  const candidates = [
+    element.getAttribute('data-card-id'),
+    element.getAttribute('data-id'),
+    element.getAttribute('data-key'),
+    element.id,
+  ];
+
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    if (candidate === element.id && isDynamicId(candidate)) continue;
+    return candidate;
+  }
+
+  return null;
+}
+
+function getOwnOrHeadingText(element: Element): string | null {
+  const aria = normalizeText(element.getAttribute('aria-label'));
+  if (aria) return aria.slice(0, 80);
+
+  const heading = element.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"]');
+  if (heading instanceof HTMLElement) {
+    const headingText = normalizeText(heading.innerText || heading.textContent);
+    if (headingText && headingText.length <= 80) {
+      return headingText.slice(0, 80);
+    }
+  }
+
+  if (element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement) {
+    const label = findAssociatedLabel(element);
+    if (label) return label.slice(0, 80);
+  }
+
+  const text = normalizeText((element as HTMLElement).innerText ?? element.textContent);
+  if (!text) return null;
+  if (text.length <= 80) return text;
+
+  const shortLine = text
+    .split(/[\n\r]/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0 && line.length <= 60);
+  return shortLine ? shortLine.slice(0, 60) : null;
+}
+
+function getElementHintText(element: Element): string {
+  return normalizeList([
+    element.getAttribute('aria-label'),
+    element.getAttribute('data-testid'),
+    element.getAttribute('role'),
+    element.tagName.toLowerCase(),
+    Array.from(element.classList).join(' '),
+    getOwnOrHeadingText(element),
+  ]).join(' ');
+}
+
+function getElementIndex(element: Element): number | null {
+  const parent = element.parentElement;
+  if (!parent) return null;
+  const siblings = Array.from(parent.children);
+  const index = siblings.indexOf(element);
+  return index >= 0 ? index : null;
+}
+
+function buildContainerIdentity(element: Element | null): SemanticContainerIdentity | null {
+  if (!element) return null;
+
+  let selector: string | null = null;
+  try {
+    selector = generateSelector(element);
+  } catch {
+    selector = null;
+  }
+
+  return {
+    selector,
+    label: getOwnOrHeadingText(element),
+    role: element.getAttribute('role') ?? element.tagName.toLowerCase(),
+    id: getStableNodeId(element),
+    index: getElementIndex(element),
+    fingerprint: buildAncestorFingerprint(element, 3),
+  };
+}
+
+function buildAncestorFingerprint(element: Element, depth: number): string {
+  const parts: string[] = [];
+  let current: Element | null = element;
+
+  for (let index = 0; index < depth && current; index += 1) {
+    const parent = current.parentElement;
+    const siblingIndex = parent ? Array.from(parent.children).indexOf(current) : 0;
+    parts.push(
+      [
+        current.tagName.toLowerCase(),
+        current.getAttribute('role') ?? '',
+        getStableNodeId(current) ?? '',
+        siblingIndex >= 0 ? siblingIndex : '',
+      ].join(':'),
+    );
+    current = parent;
+  }
+
+  return parts.join(' > ');
+}
+
+function findNearestItemContainer(element: Element): Element | null {
+  let current: Element | null = element.parentElement;
+
+  while (current && current.tagName !== 'BODY' && current.tagName !== 'HTML') {
+    const tag = current.tagName.toLowerCase();
+    const role = current.getAttribute('role');
+    const hintText = getElementHintText(current);
+
+    if (
+      getStableNodeId(current) ||
+      role === 'article' ||
+      role === 'listitem' ||
+      role === 'row' ||
+      role === 'dialog' ||
+      tag === 'article' ||
+      tag === 'li' ||
+      tag === 'tr' ||
+      tag === 'dialog' ||
+      CONTAINER_CLASS_HINT.test(hintText)
+    ) {
+      return current;
+    }
+
+    current = current.parentElement;
+  }
+
+  return null;
+}
+
+function findNearestGroupContainer(element: Element, itemContainer: Element | null): Element | null {
+  let current: Element | null = (itemContainer ?? element).parentElement;
+
+  while (current && current.tagName !== 'BODY' && current.tagName !== 'HTML') {
+    const tag = current.tagName.toLowerCase();
+    const role = current.getAttribute('role');
+    const hintText = getElementHintText(current);
+    const label = getOwnOrHeadingText(current);
+
+    if (
+      role === 'region' ||
+      role === 'group' ||
+      role === 'list' ||
+      role === 'table' ||
+      tag === 'section' ||
+      tag === 'main' ||
+      tag === 'aside' ||
+      tag === 'nav' ||
+      GROUP_CLASS_HINT.test(hintText) ||
+      (label && label.length <= 40)
+    ) {
+      return current;
+    }
+
+    current = current.parentElement;
+  }
+
+  return null;
+}
+
+function inferSemanticRole(
+  element: Element,
+  semanticTargetType: SemanticTargetType,
+  labelText: string,
+): string | null {
+  switch (semanticTargetType) {
+    case 'title':
+      return element.tagName.toLowerCase() === 'input' ? 'title-input' : 'title-text';
+    case 'status':
+      return element.tagName.toLowerCase() === 'select' ? 'status-select' : 'status-control';
+    case 'assignee':
+      return 'assignee-slot';
+    case 'button':
+      return 'action-button';
+    case 'field':
+      if (TITLE_HINT.test(labelText)) return 'title-field';
+      if (STATUS_HINT.test(labelText)) return 'status-field';
+      if (ASSIGNEE_HINT.test(labelText)) return 'assignee-field';
+      return 'form-field';
+    case 'generic':
+    default:
+      return null;
+  }
+}
+
+function inferSemanticTargetType(
+  element: Element,
+  associatedLabel: string | null,
+  innerText: string | null,
+): SemanticTargetType {
+  const tag = element.tagName.toLowerCase();
+  const role = normalizeText(element.getAttribute('role'));
+  const hintText = normalizeList([
+    associatedLabel,
+    innerText,
+    element.getAttribute('aria-label'),
+    element.getAttribute('data-testid'),
+    Array.from(element.classList).join(' '),
+    role,
+  ]).join(' ').toLowerCase();
+
+  if (STATUS_HINT.test(hintText)) return 'status';
+  if (ASSIGNEE_HINT.test(hintText)) return 'assignee';
+  if (TITLE_HINT.test(hintText) || /^h[1-6]$/.test(tag)) return 'title';
+  if (tag === 'button' || role === 'button') return 'button';
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return 'field';
+  return 'generic';
+}
+
+function inferIsUserIdentity(
+  element: Element,
+  associatedLabel: string | null,
+  innerText: string | null,
+): boolean {
+  const text = normalizeText(innerText) || normalizeText(associatedLabel) || normalizeText(element.getAttribute('aria-label'));
+  if (!text) return false;
+  if (ASSIGNEE_HINT.test(getElementHintText(element))) return true;
+  return USER_NAME_HINT.test(text);
+}
+
+function extractKnownValues(element: Element, semanticTargetType: SemanticTargetType): string[] {
+  if (element instanceof HTMLSelectElement) {
+    return Array.from(element.options)
+      .map((option) => normalizeText(option.text))
+      .filter(Boolean)
+      .slice(0, 12);
+  }
+
+  if (semanticTargetType !== 'status') {
+    return [];
+  }
+
+  const parent = element.parentElement;
+  if (!parent) {
+    return [];
+  }
+
+  const values = Array.from(parent.children)
+    .map((child) => getOwnOrHeadingText(child))
+    .map((text) => normalizeText(text))
+    .filter((text) => text.length > 0 && text.length <= 40);
+
+  return Array.from(new Set(values)).slice(0, 12);
+}
+
+function getNullSentinels(semanticTargetType: SemanticTargetType): string[] {
+  switch (semanticTargetType) {
+    case 'assignee':
+      return ['unassigned', 'none', 'no assignee', ''];
+    case 'field':
+      return ['', 'none', 'n/a'];
+    case 'title':
+      return ['', 'untitled'];
+    case 'status':
+    default:
+      return [];
+  }
+}
+
+function extractFieldState(
+  element: Element,
+  placeholder: string | null,
+  associatedLabel: string | null,
+): FieldState | null {
+  if (element instanceof HTMLInputElement) {
+    return {
+      value: normalizeText(element.value) || null,
+      selectedOption: null,
+      checked: element.type === 'checkbox' || element.type === 'radio' ? element.checked : null,
+      placeholder,
+      associatedLabel,
+    };
+  }
+
+  if (element instanceof HTMLSelectElement) {
+    return {
+      value: normalizeText(element.value) || null,
+      selectedOption: normalizeText(
+        element.options[element.selectedIndex]?.text ?? element.value,
+      ) || null,
+      checked: null,
+      placeholder,
+      associatedLabel,
+    };
+  }
+
+  if (element instanceof HTMLTextAreaElement) {
+    return {
+      value: normalizeText(element.value) || null,
+      selectedOption: null,
+      checked: null,
+      placeholder,
+      associatedLabel,
+    };
+  }
+
+  return null;
+}
 
 /**
  * Walk up to 5 ancestor levels to find the nearest semantic container's label.
@@ -223,23 +550,44 @@ function findAssociatedLabel(element: Element): string | null {
 
 export function extractElementMetadata(element: Element): StepElementMetadata {
   const htmlElement = element as HTMLElement;
+  const innerText = toTextSnippet(htmlElement.innerText ?? element.textContent, 200);
+  const placeholder = element.getAttribute('placeholder');
+  const associatedLabel = findAssociatedLabel(element);
+  const itemContainer = findNearestItemContainer(element);
+  const groupContainer = findNearestGroupContainer(element, itemContainer);
+  const semanticTargetType = inferSemanticTargetType(element, associatedLabel, innerText);
+  const fieldState = extractFieldState(element, placeholder, associatedLabel);
 
   const metadata: StepElementMetadata = {
+    metadataVersion: 2,
     tagName: element.tagName.toLowerCase(),
     id: element.id || null,
     classList: Array.from(element.classList),
     ariaLabel: element.getAttribute('aria-label'),
-    innerText: toTextSnippet(htmlElement.innerText ?? element.textContent, 200),
-    placeholder: element.getAttribute('placeholder'),
+    innerText,
+    placeholder,
     dataTestId: element.getAttribute('data-testid'),
     boundingRect: toBoundingRect(element),
     parentContext: extractParentContext(element),
+    associatedLabel,
+    semanticTargetType,
+    semanticRole: inferSemanticRole(element, semanticTargetType, getElementHintText(element)),
+    containerIdentity: buildContainerIdentity(itemContainer),
+    groupContext: buildContainerIdentity(groupContainer),
+    structuralFingerprint: {
+      parentChain: buildAncestorFingerprint(element, 4),
+      siblingIndex: getElementIndex(element),
+      siblingCount: element.parentElement?.children.length ?? null,
+    },
+    fieldState,
+    knownValues: extractKnownValues(element, semanticTargetType),
+    nullSentinels: getNullSentinels(semanticTargetType),
+    isUserIdentity: inferIsUserIdentity(element, associatedLabel, innerText),
   };
 
   // For input elements, capture the input type, state, and visible label
   if (element instanceof HTMLInputElement) {
     metadata.inputType = element.type.toLowerCase();
-    metadata.associatedLabel = findAssociatedLabel(element);
     if (metadata.inputType === 'checkbox' || metadata.inputType === 'radio') {
       metadata.checked = element.checked;
     }
@@ -247,7 +595,7 @@ export function extractElementMetadata(element: Element): StepElementMetadata {
 
   // For select and textarea, also capture the visible label
   if (element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement) {
-    metadata.associatedLabel = findAssociatedLabel(element);
+    metadata.associatedLabel = associatedLabel;
   }
 
   return metadata;

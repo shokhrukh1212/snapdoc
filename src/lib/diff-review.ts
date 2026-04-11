@@ -1,6 +1,8 @@
 import type {
   ChangeType,
+  DetectedChange,
   DiffCheckResult,
+  DiffResolvedCapture,
   DiffReviewDecision,
   DiffReviewItem,
   DiffReviewSummary,
@@ -28,7 +30,32 @@ function cloneStep(step: CapturedStep): CapturedStep {
       parentContext: step.elementMetadata.parentContext
         ? { ...step.elementMetadata.parentContext }
         : null,
+      containerIdentity: step.elementMetadata.containerIdentity
+        ? { ...step.elementMetadata.containerIdentity }
+        : null,
+      groupContext: step.elementMetadata.groupContext
+        ? { ...step.elementMetadata.groupContext }
+        : null,
+      structuralFingerprint: step.elementMetadata.structuralFingerprint
+        ? { ...step.elementMetadata.structuralFingerprint }
+        : null,
+      fieldState: step.elementMetadata.fieldState
+        ? { ...step.elementMetadata.fieldState }
+        : null,
+      knownValues: [...(step.elementMetadata.knownValues ?? [])],
+      nullSentinels: [...(step.elementMetadata.nullSentinels ?? [])],
     },
+    resolvedCapture: step.resolvedCapture
+      ? {
+          ...step.resolvedCapture,
+          targetRect: step.resolvedCapture.targetRect
+            ? cloneBoundingRect(step.resolvedCapture.targetRect)
+            : null,
+          cropRect: step.resolvedCapture.cropRect
+            ? cloneBoundingRect(step.resolvedCapture.cropRect)
+            : null,
+        }
+      : null,
   };
 }
 
@@ -43,6 +70,222 @@ function quoteText(value: string | null | undefined, maxLength = 60): string | n
   }
 
   return `'${normalized.slice(0, maxLength)}'`;
+}
+
+function uniqueNonEmpty(values: Array<string | null | undefined>): string[] {
+  return Array.from(
+    new Set(
+      values
+        .map((value) => normalizeText(value))
+        .filter(Boolean),
+    ),
+  );
+}
+
+function buildFallbackCaption(
+  step: CapturedStep,
+  targetText: string | null,
+): string {
+  const quotedTarget = quoteText(targetText);
+
+  switch (step.stepType) {
+    case 'input':
+      return quotedTarget ? `enter ${quotedTarget}` : 'enter text';
+    case 'navigate':
+      return quotedTarget ? `go to ${quotedTarget}` : 'navigate';
+    case 'scroll':
+      return quotedTarget ? `scroll to ${quotedTarget}` : 'scroll';
+    case 'select':
+      return quotedTarget ? `select ${quotedTarget}` : 'select an option';
+    case 'checkbox':
+      return quotedTarget ? `toggle ${quotedTarget}` : 'toggle checkbox';
+    case 'click':
+    default:
+      return quotedTarget ? `click ${quotedTarget}` : 'click element';
+  }
+}
+
+function replaceTargetInCaption(
+  caption: string,
+  candidates: string[],
+  nextTarget: string,
+): string | null {
+  for (const candidate of candidates) {
+    const quotedSingle = `'${candidate}'`;
+    if (caption.includes(quotedSingle)) {
+      return caption.replace(quotedSingle, `'${nextTarget}'`);
+    }
+
+    const quotedDouble = `"${candidate}"`;
+    if (caption.includes(quotedDouble)) {
+      return caption.replace(quotedDouble, `"${nextTarget}"`);
+    }
+
+    if (caption.includes(candidate)) {
+      return caption.replace(candidate, nextTarget);
+    }
+  }
+
+  return null;
+}
+
+function getResolvedTargetText(
+  step: CapturedStep,
+  result: Pick<DiffStepResult, 'afterValue' | 'diagnostics'>,
+  resolvedCapture?: DiffResolvedCapture | null,
+): string | null {
+  return normalizeText(
+    resolvedCapture?.text
+    || resolvedCapture?.value
+    || result.afterValue
+    || result.diagnostics?.matchedText
+    || step.elementMetadata.innerText,
+  );
+}
+
+function regenerateAcceptedCaption(
+  step: CapturedStep,
+  result: Pick<DiffStepResult, 'afterValue' | 'diagnostics'>,
+  resolvedCapture?: DiffResolvedCapture | null,
+): string {
+  const nextTarget = getResolvedTargetText(step, result, resolvedCapture);
+  const existingCaption = normalizeText(step.caption);
+
+  if (!nextTarget) {
+    return existingCaption || buildFallbackCaption(step, null);
+  }
+
+  const replacement = existingCaption
+    ? replaceTargetInCaption(
+        existingCaption,
+        uniqueNonEmpty([
+          step.elementMetadata.innerText,
+          getResolvedTargetElement(step),
+          result.diagnostics?.matchedText,
+        ]),
+        nextTarget,
+      )
+    : null;
+
+  return replacement || buildFallbackCaption(step, nextTarget);
+}
+
+function getFallbackCaption(change: DetectedChange): string {
+  return normalizeText(change.description) || normalizeText(change.originalCaption);
+}
+
+function humanizeFieldName(value: string | null | undefined): string | null {
+  const normalized = normalizeText(value);
+  if (!normalized) {
+    return null;
+  }
+
+  return normalized.replace(/[-_]+/g, ' ');
+}
+
+function getReadableFieldName(item: DiffReviewItem): string | null {
+  const metadata = item.after?.elementMetadata ?? item.before?.elementMetadata;
+  if (!metadata) {
+    return null;
+  }
+
+  return humanizeFieldName(
+    metadata.fieldState?.associatedLabel
+      || metadata.associatedLabel
+      || metadata.ariaLabel
+      || metadata.semanticRole,
+  );
+}
+
+function toDetectedChange(item: DiffReviewItem): DetectedChange | null {
+  const sourceStep = item.after ?? item.before;
+  if (!sourceStep) {
+    return null;
+  }
+
+  if (item.status === 'deleted') {
+    return {
+      type: 'item_deleted',
+      label: getTargetLabel(sourceStep),
+      description: item.changeSummary ?? null,
+      originalCaption: item.before?.caption ?? item.after?.caption ?? null,
+    };
+  }
+
+  if (item.status !== 'changed') {
+    return null;
+  }
+
+  return {
+    type: (item.primary ?? 'text_changed') as DetectedChange['type'],
+    oldValue: item.beforeValue ?? null,
+    newValue: item.afterValue ?? null,
+    fieldName: item.primary === 'field_changed' ? getReadableFieldName(item) : null,
+    label: getTargetLabel(sourceStep),
+    description: item.changeSummary ?? null,
+    originalCaption: item.before?.caption ?? item.after?.caption ?? null,
+  };
+}
+
+export function buildCaptionFromDiff(change: DetectedChange): string {
+  const fallback = getFallbackCaption(change);
+  const oldValue = quoteText(change.oldValue);
+  const newValue = quoteText(change.newValue);
+  const fieldName = humanizeFieldName(change.fieldName);
+  const label = quoteText(change.label);
+
+  switch (change.type) {
+    case 'status_changed':
+      if (oldValue && newValue) {
+        return `Changed status from ${oldValue} to ${newValue}`;
+      }
+      return fallback;
+    case 'title_changed':
+      if (oldValue && newValue) {
+        return `Renamed from ${oldValue} to ${newValue}`;
+      }
+      if (newValue) {
+        return `Renamed to ${newValue}`;
+      }
+      return fallback;
+    case 'assignee_changed':
+      if (oldValue && newValue) {
+        return `Changed assignee from ${oldValue} to ${newValue}`;
+      }
+      return fallback;
+    case 'assignee_removed':
+      if (oldValue) {
+        return `Removed assignee ${oldValue}`;
+      }
+      return fallback;
+    case 'field_changed':
+      if (fieldName && oldValue && newValue) {
+        return `Changed ${fieldName} from ${oldValue} to ${newValue}`;
+      }
+      return fallback;
+    case 'field_removed':
+      if (fieldName) {
+        return `Removed ${fieldName}`;
+      }
+      return fallback;
+    case 'field_added':
+      if (fieldName && newValue) {
+        return `Set ${fieldName} to ${newValue}`;
+      }
+      return fallback;
+    case 'item_deleted':
+      if (label) {
+        return `Deleted ${label}`;
+      }
+      return fallback;
+    case 'item_created':
+      if (label) {
+        return `Created ${label}`;
+      }
+      return fallback;
+    default:
+      return fallback;
+  }
 }
 
 function getTargetKind(step: CapturedStep, matchedTagName?: string | null): 'title' | 'button' | 'link' | 'field' | 'user' | 'item' {
@@ -161,6 +404,42 @@ function synthesizeChangeDescription(
   }
 
   // Fallback: derive from changeTypes if changeSummary is missing (e.g. older data)
+  if (result.primary) {
+    const beforeValue = quoteText(result.beforeValue);
+    const afterValue = quoteText(result.afterValue);
+
+    switch (result.primary) {
+      case 'title_changed':
+        return `Title changed from ${beforeValue ?? "'untitled'"} to ${afterValue ?? "'untitled'"}`;
+      case 'status_changed':
+        return `Status changed from ${beforeValue ?? "'unknown'"} to ${afterValue ?? "'unknown'"}`;
+      case 'assignee_removed':
+        return beforeValue ? `Assignee ${beforeValue} was removed` : 'Assignee was removed';
+      case 'assignee_changed':
+        return `Assignee changed from ${beforeValue ?? "'unknown'"} to ${afterValue ?? "'unknown'"}`;
+      case 'button_changed':
+        return `Button label changed from ${beforeValue ?? "'blank'"} to ${afterValue ?? "'blank'"}`;
+      case 'field_changed':
+        return `Field changed from ${beforeValue ?? "'blank'"} to ${afterValue ?? "'blank'"}`;
+      case 'replaced':
+        return `The target was replaced with a different ${getReadableTagType(result.diagnostics?.matchedTagName)}`;
+      case 'removed':
+        return buildRemovalDescription(step, result.diagnostics?.matchedTagName);
+      case 'context_changed':
+        if (result.containerContext?.containerMoved) {
+          return `Moved from ${quoteText(result.containerContext.movedFrom) ?? "'previous section'"} to ${quoteText(result.containerContext.movedTo) ?? "'new section'"}`;
+        }
+        return 'The element moved to a different context';
+      case 'text_changed':
+        return `The text changed from ${beforeValue ?? "'blank'"} to ${afterValue ?? "'blank'"}`;
+      case 'invalid':
+        return 'The element no longer matches the expected control type';
+      case 'unchanged':
+      default:
+        break;
+    }
+  }
+
   const changeTypes = result.changeTypes ?? [];
   const diagnostics = result.diagnostics;
   const targetLabel = getTargetLabel(step);
@@ -280,50 +559,97 @@ function synthesizeChangeDescription(
  * For text_changed: try to update caption to reference the new target text.
  * For moved/structure/context changed: preserve original caption entirely.
  */
-function buildAfterStep(step: CapturedStep, result: DiffStepResult): CapturedStep {
+export function buildAfterStep(
+  step: CapturedStep,
+  result: Pick<
+    DiffStepResult,
+    'primary' | 'afterValue' | 'afterPreviewStatus' | 'diagnostics' | 'semanticTargetType'
+  >,
+  resolvedCapture: DiffResolvedCapture | null = null,
+): CapturedStep {
   const nextStep = cloneStep(step);
-  const changeTypes = result.changeTypes ?? [];
   const diagnostics = result.diagnostics;
-
-  const isTextChanged = changeTypes.includes('text_changed') || changeTypes.includes('replaced');
+  const resolvedText = normalizeText(resolvedCapture?.text);
+  const resolvedValue = normalizeText(resolvedCapture?.value);
+  const resolvedRect = resolvedCapture?.targetRect ?? null;
+  const resolvedSelector = normalizeText(resolvedCapture?.selector);
+  const resolvedViewport = resolvedCapture?.viewport ?? null;
+  const semanticType = result.semanticTargetType ?? step.elementMetadata.semanticTargetType ?? null;
 
   // Update matched tag name in metadata
   if (diagnostics?.matchedTagName) {
     nextStep.elementMetadata.tagName = diagnostics.matchedTagName;
   }
 
-  // Update matched text in metadata and try to refresh action caption
-  if (diagnostics?.matchedText !== undefined && diagnostics?.matchedText !== null) {
-    const oldInnerText = normalizeText(step.elementMetadata.innerText);
-    const newInnerText = normalizeText(diagnostics.matchedText);
-    nextStep.elementMetadata.innerText = diagnostics.matchedText;
-
-    // For text_changed: try to refresh the action caption by replacing the
-    // old target text with the new text.
-    // e.g. "Click 'Publish Q2 release notes'" → "Click 'Publish Q2 release notes new'"
-    if (isTextChanged && step.userEditedCaption === null && oldInnerText && newInnerText) {
-      const existingCaption = normalizeText(step.caption);
-      const oldSlice = oldInnerText.slice(0, 60);
-      const newSlice = newInnerText.slice(0, 60);
-      const quotedOld = `'${oldSlice}'`;
-      if (existingCaption && existingCaption.includes(quotedOld)) {
-        nextStep.caption = existingCaption.replace(quotedOld, `'${newSlice}'`);
-      }
-      // If caption couldn't be updated, keep it as-is (still valid action description)
-    }
-    // For non-text changes: keep original caption unchanged
+  if (resolvedSelector) {
+    nextStep.selector = resolvedSelector;
   }
 
-  // For text_changed: clear userEditedCaption so the caption chain can use updated data.
-  // For all other changes: preserve userEditedCaption so accepted steps keep the user's wording.
-  if (isTextChanged) {
+  if (resolvedViewport) {
+    nextStep.captureViewport = { ...resolvedViewport };
+  }
+
+  if (resolvedCapture) {
+    nextStep.resolvedCapture = {
+      strategy: resolvedCapture.strategy,
+      selector: resolvedCapture.selector,
+      targetRect: resolvedCapture.targetRect ? cloneBoundingRect(resolvedCapture.targetRect) : null,
+      cropRect: resolvedCapture.cropRect ? cloneBoundingRect(resolvedCapture.cropRect) : null,
+      text: resolvedCapture.text,
+      value: resolvedCapture.value,
+    };
+  }
+
+  // Update matched text in metadata and try to refresh action caption
+  if (
+    diagnostics?.matchedText !== undefined && diagnostics?.matchedText !== null
+    || resolvedText
+    || resolvedValue
+  ) {
+    const oldInnerText = normalizeText(step.elementMetadata.innerText);
+    const newInnerText = resolvedText || resolvedValue || normalizeText(diagnostics?.matchedText);
+    nextStep.elementMetadata.innerText = newInnerText || diagnostics?.matchedText || step.elementMetadata.innerText;
+    if (nextStep.elementMetadata.fieldState || semanticType === 'field' || semanticType === 'status' || semanticType === 'title' || semanticType === 'assignee') {
+      const previousFieldState = nextStep.elementMetadata.fieldState ?? {
+        value: null,
+        selectedOption: null,
+        checked: null,
+        placeholder: nextStep.elementMetadata.placeholder,
+        associatedLabel: nextStep.elementMetadata.associatedLabel,
+      };
+
+      nextStep.elementMetadata.fieldState = {
+        ...previousFieldState,
+        value:
+          semanticType === 'title' || semanticType === 'field' || semanticType === 'assignee'
+            ? resolvedValue || newInnerText || result.afterValue || previousFieldState.value
+            : previousFieldState.value,
+        selectedOption:
+          result.primary === 'status_changed'
+            ? resolvedValue || newInnerText || result.afterValue || previousFieldState.selectedOption
+            : previousFieldState.selectedOption,
+        checked:
+          result.primary === 'field_changed' && result.afterValue
+            ? result.afterValue.toLowerCase() === 'checked'
+            : previousFieldState.checked,
+      };
+    }
+
+    if (step.userEditedCaption === null && oldInnerText !== newInnerText) {
+      nextStep.caption = regenerateAcceptedCaption(step, result, resolvedCapture);
+    }
+  }
+
+  if (step.userEditedCaption === null) {
     nextStep.userEditedCaption = null;
   } else {
     nextStep.userEditedCaption = step.userEditedCaption;
   }
 
   // Update position metadata
-  if (
+  if (resolvedRect) {
+    nextStep.elementMetadata.boundingRect = cloneBoundingRect(resolvedRect);
+  } else if (
     diagnostics?.currentTop !== null &&
     diagnostics?.currentTop !== undefined &&
     diagnostics?.currentLeft !== null &&
@@ -352,6 +678,11 @@ function buildAfterStep(step: CapturedStep, result: DiffStepResult): CapturedSte
           ? diagnostics.currentPageTop + height
           : rect.pageBottom,
     };
+  }
+
+  if (result.afterPreviewStatus !== 'available') {
+    nextStep.screenshotDataUrl = null;
+    nextStep.croppedScreenshotDataUrl = null;
   }
 
   return nextStep;
@@ -452,6 +783,45 @@ export function getRejectDecision(status: DiffReviewItem['status']): DiffReviewD
   }
 }
 
+export function applyReviewDecision(
+  item: DiffReviewItem,
+  decision: DiffReviewDecision,
+): DiffReviewItem {
+  if (
+    decision !== 'accepted'
+    || item.status !== 'changed'
+    || !item.after
+  ) {
+    return {
+      ...item,
+      reviewDecision: decision,
+    };
+  }
+
+  const change = toDetectedChange(item);
+  if (!change) {
+    return {
+      ...item,
+      reviewDecision: decision,
+    };
+  }
+
+  const nextCaption = buildCaptionFromDiff(change);
+  const nextAfter = cloneStep(item.after);
+  nextAfter.caption = nextCaption;
+  nextAfter.userEditedCaption = null;
+
+  return {
+    ...item,
+    after: nextAfter,
+    reviewDecision: decision,
+    captionDiff: buildWordDiff(
+      getResolvedCaption(item.before ?? nextAfter),
+      getResolvedCaption(nextAfter),
+    ),
+  };
+}
+
 export function isReviewableItem(item: DiffReviewItem): boolean {
   return item.status !== 'unchanged';
 }
@@ -525,6 +895,20 @@ export function synthesizeDiffReviewItems(
         changeTypes: [],
         changeSummary: null,
         matchConfidence: null,
+        primary: 'unchanged',
+        beforeValue: null,
+        afterValue: null,
+        matchMethod: null,
+        semanticTargetType: step.elementMetadata.semanticTargetType ?? null,
+        requiresManualReview: false,
+        reviewHints: [],
+        containerContext: null,
+        evidence: null,
+        afterPreviewStatus: 'not-needed',
+        afterPreviewFailureReason: null,
+        captureTarget: null,
+        resolvedCapture: null,
+        diagnostics: null,
       });
       continue;
     }
@@ -541,6 +925,20 @@ export function synthesizeDiffReviewItems(
         changeTypes: result.changeTypes ?? [],
         changeSummary: null,
         matchConfidence: result.diagnostics?.matchConfidence ?? null,
+        primary: result.primary ?? 'unchanged',
+        beforeValue: result.beforeValue ?? null,
+        afterValue: result.afterValue ?? null,
+        matchMethod: result.matchMethod ?? result.diagnostics?.matchMethod ?? null,
+        semanticTargetType: result.semanticTargetType ?? step.elementMetadata.semanticTargetType ?? null,
+        requiresManualReview: result.requiresManualReview ?? false,
+        reviewHints: result.reviewHints ?? [],
+        containerContext: result.containerContext ?? null,
+        evidence: result.evidence ?? null,
+        afterPreviewStatus: 'not-needed',
+        afterPreviewFailureReason: null,
+        captureTarget: null,
+        resolvedCapture: null,
+        diagnostics: result.diagnostics ?? null,
       });
       continue;
     }
@@ -556,6 +954,20 @@ export function synthesizeDiffReviewItems(
         changeTypes: result.changeTypes ?? ['removed' as ChangeType],
         changeSummary: result.changeSummary ?? buildRemovalDescription(step),
         matchConfidence: result.diagnostics?.matchConfidence ?? null,
+        primary: result.primary ?? 'removed',
+        beforeValue: result.beforeValue ?? null,
+        afterValue: result.afterValue ?? null,
+        matchMethod: result.matchMethod ?? result.diagnostics?.matchMethod ?? null,
+        semanticTargetType: result.semanticTargetType ?? step.elementMetadata.semanticTargetType ?? null,
+        requiresManualReview: result.requiresManualReview ?? false,
+        reviewHints: result.reviewHints ?? [],
+        containerContext: result.containerContext ?? null,
+        evidence: result.evidence ?? null,
+        afterPreviewStatus: 'not-needed',
+        afterPreviewFailureReason: null,
+        captureTarget: null,
+        resolvedCapture: null,
+        diagnostics: result.diagnostics ?? null,
       });
       continue;
     }
@@ -579,6 +991,20 @@ export function synthesizeDiffReviewItems(
       // changeSummary is shown in the review UI only -- never stored on the step
       changeSummary: changeDescription,
       matchConfidence: result.diagnostics?.matchConfidence ?? null,
+      primary: result.primary ?? undefined,
+      beforeValue: result.beforeValue ?? null,
+      afterValue: result.afterValue ?? null,
+      matchMethod: result.matchMethod ?? result.diagnostics?.matchMethod ?? null,
+      semanticTargetType: result.semanticTargetType ?? step.elementMetadata.semanticTargetType ?? null,
+      requiresManualReview: result.requiresManualReview ?? false,
+      reviewHints: result.reviewHints ?? [],
+      containerContext: result.containerContext ?? null,
+      evidence: result.evidence ?? null,
+      afterPreviewStatus: result.afterPreviewStatus ?? 'pending',
+      afterPreviewFailureReason: result.afterPreviewFailureReason ?? null,
+      captureTarget: result.captureTarget ?? null,
+      resolvedCapture: null,
+      diagnostics: result.diagnostics ?? null,
     });
   }
 
@@ -598,8 +1024,6 @@ export function applyReviewedDiffItems(
     if (!item || item.status === 'unchanged') {
       nextSteps.push(cloneStep(step));
     } else if (item.status === 'changed') {
-      // When accepting a changed item, apply the after step which has updated
-      // metadata but preserves the original user action in the caption.
       nextSteps.push(
         cloneStep(item.reviewDecision === 'accepted' && item.after ? item.after : step),
       );

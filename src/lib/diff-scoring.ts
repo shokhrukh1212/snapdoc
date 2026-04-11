@@ -57,6 +57,17 @@ export interface ScoringSignals {
   parentContextScore: number;
 }
 
+export interface IdentityScoringSignals {
+  selectorMatched: boolean;
+  stableAttributeMatched: boolean;
+  semanticValueSimilarity: number;
+  containerMatch: number;
+  fingerprintSimilarity: number;
+  tagRoleMatch: number;
+  classOverlap: number;
+  positionScore: number;
+}
+
 /**
  * Compute a weighted confidence score from the individual signals.
  * Weights sum to 1.0.
@@ -70,6 +81,20 @@ export function computeConfidenceScore(signals: ScoringSignals): number {
     0.10 * (signals.tagMatch ? 1 : 0) +
     0.05 * signals.classOverlap +
     0.05 * signals.positionProximity;
+
+  return Math.min(1, score);
+}
+
+export function computeIdentityScore(signals: IdentityScoringSignals): number {
+  const score =
+    0.25 * (signals.selectorMatched ? 1 : 0) +
+    0.20 * (signals.stableAttributeMatched ? 1 : 0) +
+    0.20 * signals.semanticValueSimilarity +
+    0.15 * signals.containerMatch +
+    0.10 * signals.fingerprintSimilarity +
+    0.05 * signals.tagRoleMatch +
+    0.03 * signals.classOverlap +
+    0.02 * signals.positionScore;
 
   return Math.min(1, score);
 }

@@ -345,19 +345,32 @@ function renderCaption(caption: string, targetElement: string) {
   );
 }
 
+function clampPercent(value: number): number {
+  return Math.max(0, Math.min(100, value));
+}
+
+function getAnnotationTargetRect(step: CapturedStep) {
+  return step.resolvedCapture?.targetRect ?? step.elementMetadata.boundingRect;
+}
+
+function getAnnotationCropRect(step: CapturedStep) {
+  return step.resolvedCapture?.cropRect ?? null;
+}
+
 function toThumbnailBounds(step: CapturedStep): StepCardAnnotationBounds {
-  const { boundingRect } = step.elementMetadata;
+  const boundingRect = getAnnotationTargetRect(step);
+  const cropRect = getAnnotationCropRect(step);
   const hasCroppedImage = Boolean(step.croppedScreenshotDataUrl);
 
-  if (hasCroppedImage) {
-    const cropWidth = Math.max(boundingRect.width + CROP_PADDING * 2, 1);
-    const cropHeight = Math.max(boundingRect.height + CROP_PADDING * 2, 1);
+  if (hasCroppedImage && cropRect) {
+    const cropWidth = Math.max(cropRect.width, 1);
+    const cropHeight = Math.max(cropRect.height, 1);
 
     return {
-      x: (CROP_PADDING / cropWidth) * 100,
-      y: (CROP_PADDING / cropHeight) * 100,
-      width: (boundingRect.width / cropWidth) * 100,
-      height: (boundingRect.height / cropHeight) * 100,
+      x: clampPercent(((boundingRect.left - cropRect.left) / cropWidth) * 100),
+      y: clampPercent(((boundingRect.top - cropRect.top) / cropHeight) * 100),
+      width: clampPercent((boundingRect.width / cropWidth) * 100),
+      height: clampPercent((boundingRect.height / cropHeight) * 100),
     };
   }
 
@@ -378,7 +391,7 @@ function toDetailBounds(
   step: CapturedStep,
   thumbnailBounds: StepCardAnnotationBounds,
 ): StepCardAnnotationBounds {
-  const { boundingRect } = step.elementMetadata;
+  const boundingRect = getAnnotationTargetRect(step);
   const captureViewport = step.captureViewport;
 
   if (!step.screenshotDataUrl || !captureViewport) {
@@ -386,18 +399,41 @@ function toDetailBounds(
   }
 
   return {
-    x: (boundingRect.left / Math.max(captureViewport.width, 1)) * 100,
-    y: (boundingRect.top / Math.max(captureViewport.height, 1)) * 100,
-    width: (boundingRect.width / Math.max(captureViewport.width, 1)) * 100,
-    height: (boundingRect.height / Math.max(captureViewport.height, 1)) * 100,
+    x: clampPercent((boundingRect.left / Math.max(captureViewport.width, 1)) * 100),
+    y: clampPercent((boundingRect.top / Math.max(captureViewport.height, 1)) * 100),
+    width: clampPercent((boundingRect.width / Math.max(captureViewport.width, 1)) * 100),
+    height: clampPercent((boundingRect.height / Math.max(captureViewport.height, 1)) * 100),
   };
+}
+
+export function getStepCardAnnotationBounds(step: CapturedStep): {
+  thumbnail: StepCardAnnotationBounds;
+  detail: StepCardAnnotationBounds;
+} {
+  const thumbnail = toThumbnailBounds(step);
+
+  return {
+    thumbnail,
+    detail: toDetailBounds(step, thumbnail),
+  };
+}
+
+function shouldRenderSyntheticAnnotation(step: CapturedStep): boolean {
+  // Original recorded screenshots already include the capture-time highlight
+  // burned into the image. Drawing the synthetic overlay on top of those
+  // older captures produces the thin stray yellow line seen in the results
+  // page. Newer resolved-capture screenshots rely on synthetic bounds and
+  // should continue to render them.
+  return !(step.annotationApplied && !step.resolvedCapture?.cropRect);
 }
 
 export function capturedStepToStepCardStep(
   step: CapturedStep,
   stepNumber: number,
 ): StepCardStep {
-  const thumbnailAnnotationBounds = toThumbnailBounds(step);
+  const annotationBounds = shouldRenderSyntheticAnnotation(step)
+    ? getStepCardAnnotationBounds(step)
+    : null;
   const hasFullScreenshot = Boolean(step.screenshotDataUrl && step.captureViewport);
 
   return {
@@ -413,8 +449,8 @@ export function capturedStepToStepCardStep(
     caption: getResolvedCaption(step),
     notes: getResolvedNotes(step),
     sourceUrl: step.url,
-    thumbnailAnnotationBounds,
-    detailAnnotationBounds: toDetailBounds(step, thumbnailAnnotationBounds),
+    thumbnailAnnotationBounds: annotationBounds?.thumbnail,
+    detailAnnotationBounds: annotationBounds?.detail,
     hasFullScreenshot,
     hasScreenshot: Boolean(step.screenshotDataUrl || step.croppedScreenshotDataUrl),
   };
