@@ -113,21 +113,6 @@ function PrimaryBadge({ primary }: { primary: DiffReviewItem['primary'] }) {
   );
 }
 
-/** Confidence indicator shown when match confidence is below high threshold. */
-function ConfidenceWarning({ confidence }: { confidence: number | null | undefined }) {
-  if (confidence === null || confidence === undefined || confidence >= 0.60) return null;
-
-  const pct = Math.round(confidence * 100);
-  return (
-    <p className="mt-1 flex items-center gap-1 text-[11px] text-amber-700">
-      <svg viewBox="0 0 16 16" fill="currentColor" className="h-3 w-3 shrink-0" aria-hidden="true">
-        <path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm-.75 4a.75.75 0 0 1 1.5 0v3.5a.75.75 0 0 1-1.5 0V5zm.75 6.5a.875.875 0 1 1 0-1.75.875.875 0 0 1 0 1.75z" />
-      </svg>
-      Match confidence: {pct}% — manual review recommended
-    </p>
-  );
-}
-
 function formatAfterPreviewFailureReason(
   reason: DiffAfterPreviewFailureReason | null | undefined,
 ): string | null {
@@ -513,7 +498,6 @@ export function DiffReviewView({
                         </p>
                         <PrimaryBadge primary={item.primary} />
                         <ContainerNote item={item} />
-                        <ConfidenceWarning confidence={item.matchConfidence} />
                         {item.afterPreviewStatus === 'unavailable' && item.afterPreviewFailureReason ? (
                           <p className="text-[12px] text-amber-700">
                             {formatAfterPreviewFailureReason(item.afterPreviewFailureReason)}
@@ -613,7 +597,6 @@ export function DiffReviewView({
                       {item.changeSummary ? (
                         <p className="text-[12px] text-red-700">{item.changeSummary}</p>
                       ) : null}
-                      <ConfidenceWarning confidence={item.matchConfidence} />
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       <button
