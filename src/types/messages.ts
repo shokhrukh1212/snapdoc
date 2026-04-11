@@ -1,4 +1,9 @@
 import type { CapturedStep } from './step';
+import type {
+  DiffCaptureProgressPhase,
+  DiffCapturePreview,
+  DiffCaptureRequestStep,
+} from './diff';
 
 export interface ClickCapturedMessage {
   type: 'CLICK_CAPTURED';
@@ -129,22 +134,23 @@ export interface GenerateCaptionsMessage {
   };
 }
 
-export interface RefreshDiffScreenshotsMessage {
-  type: 'REFRESH_DIFF_SCREENSHOTS';
+export interface CaptureDiffReviewPreviewsMessage {
+  type: 'CAPTURE_DIFF_REVIEW_PREVIEWS';
   payload: {
     projectId: string;
-    stepIds: string[];
-    /** Active tab ID to capture screenshots from directly, without navigation */
-    activeTabId?: number;
+    steps: DiffCaptureRequestStep[];
+    captureTabId?: number;
   };
 }
 
-export interface DiffScreenshotsProgressMessage {
-  type: 'DIFF_SCREENSHOTS_PROGRESS';
+export interface DiffCaptureProgressMessage {
+  type: 'DIFF_CAPTURE_PROGRESS';
   payload: {
     projectId: string;
-    status: 'refreshing' | 'complete' | 'error';
-    updatedCount?: number;
+    phase: DiffCaptureProgressPhase;
+    completedSteps: number;
+    totalSteps: number;
+    currentUrl: string | null;
     error?: string;
   };
 }
@@ -164,16 +170,16 @@ export type SnapdocMessage =
   | AnnotationRemovedMessage
   | CaptionProgressMessage
   | CaptureStatusMessage
+  | CaptureDiffReviewPreviewsMessage
   | ClickCapturedMessage
   | DiffCheckResultMessage
+  | DiffCaptureProgressMessage
   | DiffCheckStepMessage
-  | DiffScreenshotsProgressMessage
   | GenerateCaptionsMessage
   | InjectAnnotationMessage
   | NavigationDetectedMessage
   | OpenLibraryInSidePanelMessage
   | RecaptureCompleteMessage
-  | RefreshDiffScreenshotsMessage
   | RemoveAnnotationMessage
   | ScreenshotReadyMessage
   | StartRecaptureMessage

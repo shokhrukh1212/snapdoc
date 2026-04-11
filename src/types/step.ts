@@ -20,13 +20,54 @@ export interface ParentContext {
   nearestLandmarkLabel: string | null;
 }
 
+export type SemanticTargetType =
+  | 'title'
+  | 'status'
+  | 'assignee'
+  | 'button'
+  | 'field'
+  | 'generic';
+
+export interface SemanticContainerIdentity {
+  selector: string | null;
+  label: string | null;
+  role: string | null;
+  id: string | null;
+  index: number | null;
+  fingerprint: string | null;
+}
+
+export interface StructuralFingerprint {
+  parentChain: string;
+  siblingIndex: number | null;
+  siblingCount: number | null;
+}
+
+export interface FieldState {
+  value: string | null;
+  selectedOption: string | null;
+  checked: boolean | null;
+  placeholder: string | null;
+  associatedLabel: string | null;
+}
+
 export interface CaptureViewport {
   width: number;
   height: number;
   devicePixelRatio: number;
 }
 
+export interface ResolvedCaptureTarget {
+  strategy: 'exact-element' | 'semantic-slot' | 'container-fallback' | null;
+  selector: string | null;
+  targetRect: BoundingRect | null;
+  cropRect: BoundingRect | null;
+  text: string | null;
+  value: string | null;
+}
+
 export interface StepElementMetadata {
+  metadataVersion?: number;
   tagName: string;
   id: string | null;
   classList: string[];
@@ -42,6 +83,15 @@ export interface StepElementMetadata {
   checked?: boolean | null;
   /** Human-readable label text from the associated <label> or aria-label */
   associatedLabel?: string | null;
+  semanticTargetType?: SemanticTargetType | null;
+  semanticRole?: string | null;
+  containerIdentity?: SemanticContainerIdentity | null;
+  groupContext?: SemanticContainerIdentity | null;
+  structuralFingerprint?: StructuralFingerprint | null;
+  fieldState?: FieldState | null;
+  knownValues?: string[];
+  nullSentinels?: string[];
+  isUserIdentity?: boolean;
 }
 
 export interface CapturedStep {
@@ -61,6 +111,7 @@ export interface CapturedStep {
   userEditedTargetElement: string | null;
   userNotes: string | null;
   captureViewport: CaptureViewport | null;
+  resolvedCapture: ResolvedCaptureTarget | null;
   annotationApplied: boolean;
 }
 

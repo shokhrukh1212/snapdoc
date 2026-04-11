@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeConfidenceScore,
+  computeIdentityScore,
   derivePrimaryChangeLabel,
   jaccardSimilarity,
   normalizeTextForScoring,
+  type IdentityScoringSignals,
   type ScoringSignals,
 } from '../diff-scoring';
 
@@ -21,6 +23,22 @@ function makeSignals(overrides: Partial<ScoringSignals> = {}): ScoringSignals {
     classOverlap: 0,
     positionProximity: 0,
     parentContextScore: 0,
+    ...overrides,
+  };
+}
+
+function makeIdentitySignals(
+  overrides: Partial<IdentityScoringSignals> = {},
+): IdentityScoringSignals {
+  return {
+    selectorMatched: false,
+    stableAttributeMatched: false,
+    semanticValueSimilarity: 0,
+    containerMatch: 0,
+    fingerprintSimilarity: 0,
+    tagRoleMatch: 0,
+    classOverlap: 0,
+    positionScore: 0,
     ...overrides,
   };
 }
@@ -174,6 +192,53 @@ describe('computeConfidenceScore', () => {
       parentContextScore: 1,
     });
     expect(computeConfidenceScore(signals)).toBe(1);
+  });
+});
+
+describe('computeIdentityScore', () => {
+  it('confirms a selector-backed semantic match even when the value changed', () => {
+    const score = computeIdentityScore(makeIdentitySignals({
+      selectorMatched: true,
+      stableAttributeMatched: true,
+      semanticValueSimilarity: 0,
+      containerMatch: 1,
+      fingerprintSimilarity: 1,
+      tagRoleMatch: 1,
+      classOverlap: 0.4,
+      positionScore: 0.9,
+    }));
+
+    expect(score).toBeGreaterThanOrEqual(0.6);
+  });
+
+  it('rejects a same-text match in the wrong container without selector support', () => {
+    const score = computeIdentityScore(makeIdentitySignals({
+      selectorMatched: false,
+      stableAttributeMatched: false,
+      semanticValueSimilarity: 1,
+      containerMatch: 0,
+      fingerprintSimilarity: 0.1,
+      tagRoleMatch: 1,
+      classOverlap: 0.2,
+      positionScore: 0.2,
+    }));
+
+    expect(score).toBeLessThan(0.5);
+  });
+
+  it('allows guarded global fallback only for very strong non-selector identity signals', () => {
+    const score = computeIdentityScore(makeIdentitySignals({
+      selectorMatched: false,
+      stableAttributeMatched: true,
+      semanticValueSimilarity: 1,
+      containerMatch: 0.8,
+      fingerprintSimilarity: 1,
+      tagRoleMatch: 1,
+      classOverlap: 1,
+      positionScore: 1,
+    }));
+
+    expect(score).toBeGreaterThanOrEqual(0.7);
   });
 });
 

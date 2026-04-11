@@ -16,8 +16,14 @@ import {
 import { getUnsupportedPageReason, isCapturableUrl } from "../lib/page-support";
 import { generateCaptions, generateFallbackCaptions } from "../lib/ai-caption";
 import { openEditorTab } from "../lib/editor-url";
+import { resolvePreviewTargetInDocument } from "../lib/diff-preview-resolver";
 import { hasOriginPermission } from "../lib/site-permissions";
 import type { MessageOfType, SnapdocMessage } from "../types/messages";
+import type {
+  DiffAfterPreviewFailureReason,
+  DiffCapturePreview,
+  DiffCaptureRequestStep,
+} from "../types/diff";
 import type { OffscreenMessage } from "../types/offscreen-messages";
 import type { BoundingRect, CapturedStep } from "../types/step";
 
@@ -632,227 +638,447 @@ export default defineBackground(() => {
     }
   }
 
-  /**
-   * Capture a screenshot of a single step from a specific tab (already loaded).
-   * Scrolls the element into view, captures the tab, and crops.
-   */
-  async function captureStepScreenshotFromTab(
-    tabId: number,
-    step: CapturedStep,
-  ): Promise<{ screenshotDataUrl: string; croppedScreenshotDataUrl: string | null } | null> {
+  const DIFF_CAPTURE_PAGE_LOAD_TIMEOUT_MS = 15_000;
+  const DIFF_CAPTURE_POST_LOAD_DELAY_MS = 800;
+  const DIFF_CAPTURE_SETTLE_DELAY_MS = 180;
+  const DIFF_CAPTURE_RETRY_DELAYS_MS = [300, 700] as const;
+
+  function buildUnavailablePreview(
+    stepId: string,
+    reason: DiffAfterPreviewFailureReason,
+  ): DiffCapturePreview {
+    return {
+      stepId,
+      status: 'unavailable',
+      screenshotDataUrl: null,
+      croppedScreenshotDataUrl: null,
+      afterPreviewFailureReason: reason,
+      resolvedCapture: null,
+    };
+  }
+
+  function normalizeDiffCaptureUrl(url: string): string {
     try {
-      const scriptResult = await chrome.scripting.executeScript({
-        target: { tabId },
-        func: (selector: string) => {
-          try {
-            const el = document.querySelector(selector) as HTMLElement | null;
-            if (!el) return null;
-            el.scrollIntoView({ block: 'nearest', behavior: 'instant' });
-            const r = el.getBoundingClientRect();
-            return {
-              rect: {
-                top: r.top,
-                left: r.left,
-                width: r.width,
-                height: r.height,
-                right: r.right,
-                bottom: r.bottom,
-                pageTop: r.top + window.scrollY,
-                pageLeft: r.left + window.scrollX,
-                pageRight: r.right + window.scrollX,
-                pageBottom: r.bottom + window.scrollY,
-              },
-              devicePixelRatio: window.devicePixelRatio || 1,
-            };
-          } catch {
-            return null;
-          }
-        },
-        args: [step.selector],
-      });
-
-      const result = scriptResult[0]?.result;
-      if (!result) return null;
-
-      const loadedTab = await chrome.tabs.get(tabId);
-      const screenshotDataUrl = await chrome.tabs.captureVisibleTab(
-        loadedTab.windowId,
-        { format: 'jpeg', quality: 85 },
-      );
-
-      const croppedScreenshotDataUrl = await cropViaOffscreen(
-        step.id,
-        screenshotDataUrl,
-        result.rect,
-        result.devicePixelRatio,
-      );
-
-      return { screenshotDataUrl, croppedScreenshotDataUrl };
+      const parsed = new URL(url);
+      parsed.hash = '';
+      parsed.search = '';
+      return parsed.toString().replace(/\/$/, '');
     } catch {
-      return null;
+      return url;
     }
   }
 
-  async function handleRefreshDiffScreenshots(
-    projectId: string,
-    stepIds: string[],
-    activeTabId?: number,
-  ): Promise<void> {
-    const PAGE_LOAD_TIMEOUT_MS = 15_000;
-    const POST_LOAD_DELAY_MS = 1_000;
+  function groupDiffCaptureStepsByUrl(
+    steps: DiffCaptureRequestStep[],
+  ): Array<{ url: string; steps: DiffCaptureRequestStep[] }> {
+    const groups = new Map<string, DiffCaptureRequestStep[]>();
 
-    function waitForTabLoadLocal(tabId: number): Promise<void> {
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
-          chrome.tabs.onUpdated.removeListener(listener);
-          reject(new Error(`Page load timed out after ${PAGE_LOAD_TIMEOUT_MS}ms`));
-        }, PAGE_LOAD_TIMEOUT_MS);
-        const listener = (id: number, changeInfo: chrome.tabs.TabChangeInfo) => {
-          if (id === tabId && changeInfo.status === 'complete') {
-            clearTimeout(timer);
-            chrome.tabs.onUpdated.removeListener(listener);
-            resolve();
-          }
-        };
-        chrome.tabs.onUpdated.addListener(listener);
-      });
+    for (const step of steps) {
+      const existing = groups.get(step.url) ?? [];
+      existing.push(step);
+      groups.set(step.url, existing);
     }
 
-    await notifyRuntime({
-      type: 'DIFF_SCREENSHOTS_PROGRESS',
-      payload: { projectId, status: 'refreshing' },
+    return Array.from(groups.entries()).map(([url, groupedSteps]) => ({
+      url,
+      steps: orderDiffCaptureSteps(groupedSteps),
+    }));
+  }
+
+  function orderDiffCaptureSteps(
+    steps: DiffCaptureRequestStep[],
+  ): DiffCaptureRequestStep[] {
+    return [...steps].sort((left, right) => {
+      const leftContainer = left.captureTarget?.containerSelector ?? '';
+      const rightContainer = right.captureTarget?.containerSelector ?? '';
+
+      if (leftContainer !== rightContainer) {
+        return leftContainer.localeCompare(rightContainer);
+      }
+
+      const leftTop =
+        left.captureTarget?.matchedBoundingRect?.pageTop
+        ?? left.captureTarget?.matchedBoundingRect?.top
+        ?? 0;
+      const rightTop =
+        right.captureTarget?.matchedBoundingRect?.pageTop
+        ?? right.captureTarget?.matchedBoundingRect?.top
+        ?? 0;
+
+      if (leftTop !== rightTop) {
+        return leftTop - rightTop;
+      }
+
+      const leftLeft =
+        left.captureTarget?.matchedBoundingRect?.pageLeft
+        ?? left.captureTarget?.matchedBoundingRect?.left
+        ?? 0;
+      const rightLeft =
+        right.captureTarget?.matchedBoundingRect?.pageLeft
+        ?? right.captureTarget?.matchedBoundingRect?.left
+        ?? 0;
+
+      return leftLeft - rightLeft;
     });
+  }
 
-    try {
-      const project = await getProject(projectId);
-      if (!project) {
-        await notifyRuntime({
-          type: 'DIFF_SCREENSHOTS_PROGRESS',
-          payload: { projectId, status: 'error', error: 'Project not found' },
-        });
-        return;
-      }
+  function orderDiffCaptureGroups(
+    groups: Array<{ url: string; steps: DiffCaptureRequestStep[] }>,
+    currentUrl: string | null,
+  ): Array<{ url: string; steps: DiffCaptureRequestStep[] }> {
+    if (!currentUrl) {
+      return groups;
+    }
 
-      const targetStepIds = new Set(stepIds);
-      const targetSteps = project.steps.filter((s) => targetStepIds.has(s.id));
-      if (targetSteps.length === 0) {
-        await notifyRuntime({
-          type: 'DIFF_SCREENSHOTS_PROGRESS',
-          payload: { projectId, status: 'complete', updatedCount: 0 },
-        });
-        return;
-      }
+    const currentUrlNormalized = normalizeDiffCaptureUrl(currentUrl);
+    const currentGroup = groups.find(
+      (group) => normalizeDiffCaptureUrl(group.url) === currentUrlNormalized,
+    );
 
-      const updatedStepsMap = new Map<string, Partial<CapturedStep>>();
+    if (!currentGroup) {
+      return groups;
+    }
 
-      // Determine which steps can be captured from the active tab (no navigation needed).
-      // When an activeTabId is provided, query its current URL and match it against steps.
-      let activeTabUrl: string | null = null;
-      if (typeof activeTabId === 'number') {
-        const activeTabInfo = await chrome.tabs.get(activeTabId).catch(() => undefined);
-        activeTabUrl = activeTabInfo?.url ?? null;
-      }
+    return [
+      currentGroup,
+      ...groups.filter((group) => group !== currentGroup),
+    ];
+  }
 
-      const normalizeUrl = (url: string) => {
-        try {
-          const u = new URL(url);
-          u.hash = '';
-          return u.toString().replace(/\/$/, '');
-        } catch {
-          return url;
+  function waitForDiffCaptureTabLoad(tabId: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        chrome.tabs.onUpdated.removeListener(listener);
+        reject(new Error(`Page load timed out after ${DIFF_CAPTURE_PAGE_LOAD_TIMEOUT_MS}ms`));
+      }, DIFF_CAPTURE_PAGE_LOAD_TIMEOUT_MS);
+
+      const listener = (updatedTabId: number, changeInfo: chrome.tabs.TabChangeInfo) => {
+        if (updatedTabId === tabId && changeInfo.status === 'complete') {
+          clearTimeout(timer);
+          chrome.tabs.onUpdated.removeListener(listener);
+          resolve();
         }
       };
 
-      const stepsForActiveTab: CapturedStep[] = [];
-      const stepsNeedingNavigation: CapturedStep[] = [];
+      chrome.tabs.onUpdated.addListener(listener);
+    });
+  }
 
-      for (const step of targetSteps) {
-        if (!step.selector) continue;
-        const stepUrlNorm = normalizeUrl(step.url);
-        const activeUrlNorm = activeTabUrl ? normalizeUrl(activeTabUrl) : null;
-
-        if (activeTabId !== undefined && activeUrlNorm === stepUrlNorm) {
-          stepsForActiveTab.push(step);
-        } else {
-          stepsNeedingNavigation.push(step);
-        }
-      }
-
-      // Phase 1: Capture from active tab (preserves client-side state)
-      for (const step of stepsForActiveTab) {
-        const captured = await captureStepScreenshotFromTab(activeTabId!, step);
-        if (captured) {
-          updatedStepsMap.set(step.id, captured);
-        }
-      }
-
-      // Phase 2: Capture remaining steps by navigating a background tab
-      if (stepsNeedingNavigation.length > 0) {
-        // Group by URL to minimize navigations
-        const urlGroups = new Map<string, CapturedStep[]>();
-        for (const step of stepsNeedingNavigation) {
-          const existing = urlGroups.get(step.url) ?? [];
-          existing.push(step);
-          urlGroups.set(step.url, existing);
-        }
-
-        const bgTab = await chrome.tabs.create({ url: 'about:blank', active: false });
-        if (typeof bgTab.id !== 'number') {
-          throw new Error('Failed to create background tab for screenshot refresh');
-        }
-
-        try {
-          for (const [url, steps] of urlGroups) {
-            await chrome.tabs.update(bgTab.id, { url });
-            await waitForTabLoadLocal(bgTab.id);
-            await delay(POST_LOAD_DELAY_MS);
-
-            for (const step of steps) {
-              const captured = await captureStepScreenshotFromTab(bgTab.id, step);
-              if (captured) {
-                updatedStepsMap.set(step.id, captured);
-              } else {
-                console.warn('[Snapdoc] Screenshot refresh failed for step', { stepId: step.id });
-              }
-            }
-          }
-        } finally {
-          await chrome.tabs.remove(bgTab.id).catch(() => undefined);
-        }
-      }
-
-      if (updatedStepsMap.size > 0) {
-        const freshProject = await getProject(projectId);
-        if (freshProject) {
-          const updatedProject = {
-            ...freshProject,
-            updatedAt: Date.now(),
-            steps: freshProject.steps.map((s) => {
-              const update = updatedStepsMap.get(s.id);
-              return update ? { ...s, ...update } : s;
-            }),
-          };
-          await saveProject(updatedProject);
-        }
-      }
-
-      await notifyRuntime({
-        type: 'DIFF_SCREENSHOTS_PROGRESS',
-        payload: { projectId, status: 'complete', updatedCount: updatedStepsMap.size },
-      });
-
-      console.debug('[Snapdoc] Screenshot refresh complete', {
+  async function notifyDiffCaptureProgress(
+    projectId: string,
+    phase: MessageOfType<'DIFF_CAPTURE_PROGRESS'>['payload']['phase'],
+    completedSteps: number,
+    totalSteps: number,
+    currentUrl: string | null,
+    error?: string,
+  ): Promise<void> {
+    await notifyRuntime({
+      type: 'DIFF_CAPTURE_PROGRESS',
+      payload: {
         projectId,
-        updatedCount: updatedStepsMap.size,
-      });
-    } catch (error) {
-      const message = getErrorMessage(error, 'Screenshot refresh failed');
-      console.error('[Snapdoc] Screenshot refresh failed', { projectId, error });
-      await notifyRuntime({
-        type: 'DIFF_SCREENSHOTS_PROGRESS',
-        payload: { projectId, status: 'error', error: message },
-      });
+        phase,
+        completedSteps,
+        totalSteps,
+        currentUrl,
+        ...(error ? { error } : {}),
+      },
+    });
+  }
+
+  async function captureTabViewportState(
+    tabId: number,
+  ): Promise<{ url: string; scrollX: number; scrollY: number }> {
+    const tab = await chrome.tabs.get(tabId);
+    const result = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => ({
+        url: location.href,
+        scrollX: window.scrollX,
+        scrollY: window.scrollY,
+      }),
+    });
+
+    const payload = result[0]?.result;
+
+    return {
+      url: typeof payload?.url === 'string' ? payload.url : tab.url ?? '',
+      scrollX: typeof payload?.scrollX === 'number' ? payload.scrollX : 0,
+      scrollY: typeof payload?.scrollY === 'number' ? payload.scrollY : 0,
+    };
+  }
+
+  async function restoreTabViewportState(
+    tabId: number,
+    state: { url: string; scrollX: number; scrollY: number },
+  ): Promise<void> {
+    const currentTab = await chrome.tabs.get(tabId).catch(() => undefined);
+    if (!currentTab) {
+      return;
     }
+
+    if (normalizeDiffCaptureUrl(currentTab.url ?? '') !== normalizeDiffCaptureUrl(state.url)) {
+      await chrome.tabs.update(tabId, { url: state.url });
+      await waitForDiffCaptureTabLoad(tabId);
+      await delay(DIFF_CAPTURE_POST_LOAD_DELAY_MS);
+    }
+
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      func: (scrollX: number, scrollY: number) => {
+        window.scrollTo({ left: scrollX, top: scrollY, behavior: 'instant' });
+      },
+      args: [state.scrollX, state.scrollY],
+    }).catch(() => undefined);
+  }
+
+  async function activateDiffCaptureTab(
+    tabId: number,
+  ): Promise<chrome.tabs.Tab & { id: number; windowId: number }> {
+    const tab = await chrome.tabs.update(tabId, { active: true });
+    if (!isCapturableTab(tab)) {
+      throw new Error('Open one of the guide pages before capturing after screenshots.');
+    }
+
+    await delay(DIFF_CAPTURE_SETTLE_DELAY_MS);
+    return tab;
+  }
+
+  async function resolvePreviewTargetInTab(
+    tabId: number,
+    step: DiffCaptureRequestStep,
+  ): Promise<Awaited<ReturnType<typeof resolvePreviewTargetInDocument>>> {
+    const scriptResult = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: resolvePreviewTargetInDocument,
+      args: [step],
+    });
+
+    return scriptResult[0]?.result ?? {
+      status: 'unavailable',
+      rect: null,
+      viewport: null,
+      selector: null,
+      text: null,
+      value: null,
+      strategy: null,
+      afterPreviewFailureReason: 'capture_failed',
+    };
+  }
+
+  function buildCaptureCropRect(
+    rect: BoundingRect,
+    viewport: { width: number; height: number },
+  ): BoundingRect {
+    const left = Math.max(0, rect.left - CROP_PADDING);
+    const top = Math.max(0, rect.top - CROP_PADDING);
+    const right = Math.min(viewport.width, rect.right + CROP_PADDING);
+    const bottom = Math.min(viewport.height, rect.bottom + CROP_PADDING);
+    const width = Math.max(1, right - left);
+    const height = Math.max(1, bottom - top);
+
+    return {
+      top,
+      left,
+      width,
+      height,
+      right: left + width,
+      bottom: top + height,
+      pageTop: typeof rect.pageTop === 'number' ? Math.max(0, rect.pageTop - CROP_PADDING) : undefined,
+      pageLeft: typeof rect.pageLeft === 'number' ? Math.max(0, rect.pageLeft - CROP_PADDING) : undefined,
+      pageRight:
+        typeof rect.pageLeft === 'number'
+          ? Math.max(0, rect.pageLeft - CROP_PADDING) + width
+          : undefined,
+      pageBottom:
+        typeof rect.pageTop === 'number'
+          ? Math.max(0, rect.pageTop - CROP_PADDING) + height
+          : undefined,
+    };
+  }
+
+  async function capturePreviewScreenshotFromTab(
+    tabId: number,
+    step: DiffCaptureRequestStep,
+  ): Promise<DiffCapturePreview> {
+    const shouldRetryReason = (reason: DiffAfterPreviewFailureReason | null | undefined): boolean =>
+      reason === 'capture_failed'
+      || reason === 'selector_miss'
+      || reason === 'slot_not_found';
+
+    let lastFailure: DiffCapturePreview = buildUnavailablePreview(step.stepId, 'capture_failed');
+
+    for (let attemptIndex = 0; attemptIndex <= DIFF_CAPTURE_RETRY_DELAYS_MS.length; attemptIndex += 1) {
+      try {
+        const target = await resolvePreviewTargetInTab(tabId, step);
+        if (target.status !== 'available' || !target.rect || !target.viewport) {
+          lastFailure = {
+            stepId: step.stepId,
+            status: 'unavailable',
+            screenshotDataUrl: null,
+            croppedScreenshotDataUrl: null,
+            afterPreviewFailureReason: target.afterPreviewFailureReason ?? 'selector_miss',
+            resolvedCapture: null,
+          };
+        } else {
+          await delay(DIFF_CAPTURE_SETTLE_DELAY_MS);
+          const loadedTab = await chrome.tabs.get(tabId);
+          const screenshotDataUrl = await chrome.tabs.captureVisibleTab(
+            loadedTab.windowId,
+            { format: 'jpeg', quality: 85 },
+          );
+
+          const croppedScreenshotDataUrl = await cropViaOffscreen(
+            step.stepId,
+            screenshotDataUrl,
+            target.rect,
+            target.viewport.devicePixelRatio,
+          );
+          const cropRect = buildCaptureCropRect(target.rect, target.viewport);
+
+          return {
+            stepId: step.stepId,
+            status: 'available',
+            screenshotDataUrl,
+            croppedScreenshotDataUrl,
+            afterPreviewFailureReason: null,
+            resolvedCapture: {
+              strategy: target.strategy,
+              selector: target.selector,
+              targetRect: target.rect,
+              cropRect,
+              text: target.text,
+              value: target.value,
+              viewport: target.viewport,
+            },
+          };
+        }
+      } catch {
+        lastFailure = buildUnavailablePreview(step.stepId, 'capture_failed');
+      }
+
+      if (
+        attemptIndex >= DIFF_CAPTURE_RETRY_DELAYS_MS.length
+        || !shouldRetryReason(lastFailure.afterPreviewFailureReason)
+      ) {
+        return lastFailure;
+      }
+
+      await delay(DIFF_CAPTURE_RETRY_DELAYS_MS[attemptIndex]);
+    }
+
+    return lastFailure;
+  }
+
+  async function captureDiffReviewPreviews(
+    projectId: string,
+    steps: DiffCaptureRequestStep[],
+    captureTabId?: number,
+  ): Promise<Record<string, DiffCapturePreview>> {
+    if (steps.length === 0) {
+      return {};
+    }
+
+    const [initialActiveTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const resolvedCaptureTabId =
+      typeof captureTabId === 'number'
+        ? captureTabId
+        : typeof initialActiveTab?.id === 'number'
+          ? initialActiveTab.id
+          : null;
+
+    if (resolvedCaptureTabId === null) {
+      return Object.fromEntries(
+        steps.map((step) => [step.stepId, buildUnavailablePreview(step.stepId, 'capture_failed')]),
+      );
+    }
+
+    const captureTabState = await captureTabViewportState(resolvedCaptureTabId);
+    const orderedGroups = orderDiffCaptureGroups(
+      groupDiffCaptureStepsByUrl(steps),
+      captureTabState.url,
+    );
+    const totalSteps = steps.length;
+    let completedSteps = 0;
+    const previews = new Map<string, DiffCapturePreview>();
+
+    try {
+      await activateDiffCaptureTab(resolvedCaptureTabId);
+      await notifyDiffCaptureProgress(
+        projectId,
+        'capturing',
+        completedSteps,
+        totalSteps,
+        captureTabState.url,
+      );
+
+      for (const group of orderedGroups) {
+        const currentTab = await chrome.tabs.get(resolvedCaptureTabId).catch(() => undefined);
+        if (normalizeDiffCaptureUrl(currentTab?.url ?? '') !== normalizeDiffCaptureUrl(group.url)) {
+          try {
+            await chrome.tabs.update(resolvedCaptureTabId, { url: group.url });
+            await waitForDiffCaptureTabLoad(resolvedCaptureTabId);
+            await delay(DIFF_CAPTURE_POST_LOAD_DELAY_MS);
+          } catch {
+            for (const step of group.steps) {
+              previews.set(step.stepId, buildUnavailablePreview(step.stepId, 'navigation_failed'));
+              completedSteps += 1;
+            }
+            await notifyDiffCaptureProgress(
+              projectId,
+              'capturing',
+              completedSteps,
+              totalSteps,
+              group.url,
+            );
+            continue;
+          }
+        }
+
+        for (const step of group.steps) {
+          await notifyDiffCaptureProgress(
+            projectId,
+            'capturing',
+            completedSteps,
+            totalSteps,
+            group.url,
+          );
+
+          const preview = await capturePreviewScreenshotFromTab(resolvedCaptureTabId, step);
+          previews.set(step.stepId, preview);
+
+          completedSteps += 1;
+          await delay(DIFF_CAPTURE_SETTLE_DELAY_MS);
+
+          await notifyDiffCaptureProgress(
+            projectId,
+            'capturing',
+            completedSteps,
+            totalSteps,
+            group.url,
+          );
+        }
+      }
+    } finally {
+      await notifyDiffCaptureProgress(
+        projectId,
+        'restoring',
+        completedSteps,
+        totalSteps,
+        captureTabState.url,
+      );
+
+      await restoreTabViewportState(resolvedCaptureTabId, captureTabState).catch(() => undefined);
+
+      if (
+        initialActiveTab
+        && typeof initialActiveTab.id === 'number'
+        && initialActiveTab.id !== resolvedCaptureTabId
+      ) {
+        await chrome.tabs.update(initialActiveTab.id, { active: true }).catch(() => undefined);
+      }
+    }
+
+    return Object.fromEntries(previews.entries());
   }
 
   async function handleStartCapture(): Promise<void> {
@@ -1082,7 +1308,7 @@ export default defineBackground(() => {
     }
   }
 
-  chrome.runtime.onMessage.addListener((message: unknown, sender) => {
+  chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
     if (!isSnapdocMessage(message)) {
       return false;
     }
@@ -1187,6 +1413,7 @@ export default defineBackground(() => {
             userEditedTargetElement: null,
             userNotes: null,
             captureViewport: null,
+            resolvedCapture: null,
             annotationApplied: false,
           };
 
@@ -1230,13 +1457,35 @@ export default defineBackground(() => {
         void generateAndApplyCaptions(message.payload.projectId);
         return false;
 
-      case "REFRESH_DIFF_SCREENSHOTS":
-        void handleRefreshDiffScreenshots(
-          message.payload.projectId,
-          message.payload.stepIds,
-          message.payload.activeTabId,
-        );
-        return false;
+      case "CAPTURE_DIFF_REVIEW_PREVIEWS":
+        void (async () => {
+          try {
+            const previews = await captureDiffReviewPreviews(
+              message.payload.projectId,
+              message.payload.steps,
+              message.payload.captureTabId,
+            );
+
+            sendResponse({
+              ok: true,
+              previews,
+            });
+          } catch (error) {
+            sendResponse({
+              ok: false,
+              error: getErrorMessage(error, 'After preview capture failed'),
+            });
+            await notifyDiffCaptureProgress(
+              message.payload.projectId,
+              'restoring',
+              0,
+              message.payload.steps.length,
+              null,
+              getErrorMessage(error, 'After preview capture failed'),
+            );
+          }
+        })();
+        return true;
 
       default:
         return false;

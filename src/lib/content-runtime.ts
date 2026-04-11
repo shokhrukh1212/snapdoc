@@ -213,6 +213,7 @@ export function initializeSnapdocContent(): void {
         height: window.innerHeight,
         devicePixelRatio: window.devicePixelRatio,
       },
+      resolvedCapture: null,
       annotationApplied: false,
     };
 
@@ -298,6 +299,7 @@ export function initializeSnapdocContent(): void {
         height: window.innerHeight,
         devicePixelRatio: window.devicePixelRatio,
       },
+      resolvedCapture: null,
       annotationApplied: false,
     };
 

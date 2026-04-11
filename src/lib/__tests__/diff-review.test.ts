@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyReviewDecision,
+  applyReviewedDiffItems,
+  buildAfterStep,
+  buildCaptionFromDiff,
   buildDiffReviewSummary,
   buildWordDiff,
   isReviewableItem,
@@ -8,6 +12,7 @@ import {
 } from '../diff-review';
 import type { DiffCheckResult } from '../../types/diff';
 import type { CapturedStep, SnapdocProject } from '../../types/step';
+import { applyBulkDecision } from '../diff-review-commit';
 
 // ---------------------------------------------------------------------------
 // Test fixtures
@@ -56,6 +61,7 @@ function makeStep(overrides: Partial<CapturedStep> = {}): CapturedStep {
     userEditedTargetElement: null,
     userNotes: null,
     captureViewport: { width: 1280, height: 800, devicePixelRatio: 1 },
+    resolvedCapture: null,
     annotationApplied: false,
     ...overrides,
   };
@@ -115,6 +121,98 @@ describe('buildWordDiff', () => {
   it('handles both empty', () => {
     const parts = buildWordDiff('', '');
     expect(parts).toHaveLength(0);
+  });
+});
+
+describe('buildAfterStep', () => {
+  it('rebuilds accepted captions and geometry from the resolved after capture target', () => {
+    const step = makeStep({
+      caption: "click 'Publish Q2 release notes'",
+      selector: '[data-testid="task-title-old"]',
+      elementMetadata: {
+        tagName: 'button',
+        id: null,
+        classList: ['task-title'],
+        ariaLabel: null,
+        innerText: 'Publish Q2 release notes',
+        placeholder: null,
+        dataTestId: 'task-title-old',
+        boundingRect: {
+          top: 100,
+          left: 200,
+          width: 180,
+          height: 40,
+          right: 380,
+          bottom: 140,
+          pageTop: 100,
+          pageLeft: 200,
+        },
+        parentContext: null,
+      },
+    });
+
+    const after = buildAfterStep(
+      step,
+      {
+        primary: 'title_changed',
+        afterValue: 'Publish Q2 release notes new',
+        afterPreviewStatus: 'available',
+        diagnostics: {
+          selector: '[data-testid="task-title-old"]',
+          originalTagName: 'button',
+          matchedTagName: 'button',
+          matchedText: 'Publish Q2 release notes new',
+          matchedHtmlSnippet: null,
+          originalTop: 100,
+          currentTop: 100,
+          originalLeft: 200,
+          currentLeft: 200,
+          originalPageTop: 100,
+          currentPageTop: 100,
+          originalPageLeft: 200,
+          currentPageLeft: 200,
+          matchMethod: 'confirmed_selector',
+          matchConfidence: 0.95,
+        },
+        semanticTargetType: 'title',
+      },
+      {
+        strategy: 'exact-element',
+        selector: '[data-testid="task-title-new"]',
+        targetRect: {
+          top: 140,
+          left: 260,
+          width: 240,
+          height: 42,
+          right: 500,
+          bottom: 182,
+          pageTop: 140,
+          pageLeft: 260,
+          pageRight: 500,
+          pageBottom: 182,
+        },
+        cropRect: {
+          top: 20,
+          left: 80,
+          width: 500,
+          height: 280,
+          right: 580,
+          bottom: 300,
+          pageTop: 20,
+          pageLeft: 80,
+          pageRight: 580,
+          pageBottom: 300,
+        },
+        text: 'Publish Q2 release notes new',
+        value: 'Publish Q2 release notes new',
+        viewport: { width: 1280, height: 800, devicePixelRatio: 1 },
+      },
+    );
+
+    expect(after.caption).toContain('Publish Q2 release notes new');
+    expect(after.selector).toBe('[data-testid="task-title-new"]');
+    expect(after.elementMetadata.boundingRect.left).toBe(260);
+    expect(after.resolvedCapture?.cropRect?.width).toBe(500);
   });
 });
 
@@ -232,6 +330,134 @@ describe('synthesizeDiffReviewItems - Case 1: text changed', () => {
 
     const items = synthesizeDiffReviewItems(project, diffResult);
     expect(items[0]?.changeSummary).toBe("The title changed from 'Q2 Marketing Campaign' to 'Q2 Launch Plan'");
+  });
+
+  it('clears after screenshots when afterPreviewStatus is unavailable', () => {
+    const step = makeStep({
+      id: 'step-1c',
+      screenshotDataUrl: 'data:image/jpeg;base64,before',
+      croppedScreenshotDataUrl: 'data:image/jpeg;base64,before-crop',
+      elementMetadata: {
+        tagName: 'h2',
+        id: null,
+        classList: [],
+        ariaLabel: null,
+        innerText: 'Q2 Marketing Campaign',
+        placeholder: null,
+        dataTestId: null,
+        boundingRect: { top: 50, left: 10, width: 200, height: 30, right: 210, bottom: 80, pageTop: 50, pageLeft: 10 },
+        parentContext: null,
+      },
+    });
+
+    const project = makeProject([step]);
+    const diffResult = makeDiffResult([{
+      stepId: 'step-1c',
+      status: 'changed',
+      changeTypes: ['text_changed'],
+      changeDetails: [],
+      changeSummary: "Title changed from 'Q2 Marketing Campaign' to 'Q2 Launch Plan'",
+      primary: 'title_changed',
+      beforeValue: 'Q2 Marketing Campaign',
+      afterValue: 'Q2 Launch Plan',
+      afterPreviewStatus: 'unavailable',
+      diagnostics: {
+        selector: '.title',
+        originalTagName: 'h2',
+        matchedTagName: 'h2',
+        matchedText: 'Q2 Launch Plan',
+        matchedHtmlSnippet: '<h2>Q2 Launch Plan</h2>',
+        originalTop: 50,
+        currentTop: 50,
+        originalLeft: 10,
+        currentLeft: 10,
+        originalPageTop: 50,
+        currentPageTop: 50,
+        originalPageLeft: 10,
+        currentPageLeft: 10,
+        matchMethod: 'confirmed_selector',
+        matchConfidence: 0.82,
+      },
+    }]);
+
+    const items = synthesizeDiffReviewItems(project, diffResult);
+    expect(items[0]?.afterPreviewStatus).toBe('unavailable');
+    expect(items[0]?.after?.screenshotDataUrl).toBeNull();
+    expect(items[0]?.after?.croppedScreenshotDataUrl).toBeNull();
+  });
+
+  it('defaults changed items to pending preview capture and forwards captureTarget', () => {
+    const step = makeStep({
+      id: 'step-1d',
+      screenshotDataUrl: 'data:image/jpeg;base64,before',
+      croppedScreenshotDataUrl: 'data:image/jpeg;base64,before-crop',
+      elementMetadata: {
+        tagName: 'h2',
+        id: null,
+        classList: [],
+        ariaLabel: null,
+        innerText: 'Q2 Marketing Campaign',
+        placeholder: null,
+        dataTestId: null,
+        boundingRect: { top: 50, left: 10, width: 200, height: 30, right: 210, bottom: 80, pageTop: 50, pageLeft: 10 },
+        parentContext: null,
+      },
+    });
+
+    const project = makeProject([step]);
+    const diffResult = makeDiffResult([{
+      stepId: 'step-1d',
+      status: 'changed',
+      changeTypes: ['text_changed'],
+      changeDetails: [],
+      changeSummary: "Title changed from 'Q2 Marketing Campaign' to 'Q2 Launch Plan'",
+      primary: 'title_changed',
+      beforeValue: 'Q2 Marketing Campaign',
+      afterValue: 'Q2 Launch Plan',
+      captureTarget: {
+        url: 'https://example.com/tasks',
+        matchedSelector: '[data-testid="task-title"]',
+        containerSelector: '[data-testid="task-card"]',
+        semanticTargetType: 'title',
+        semanticRole: 'title-input',
+        expectedCurrentValue: 'Q2 Launch Plan',
+        expectedTagName: 'h2',
+        matchedBoundingRect: {
+          top: 50,
+          left: 10,
+          width: 200,
+          height: 30,
+          right: 210,
+          bottom: 80,
+          pageTop: 50,
+          pageLeft: 10,
+        },
+      },
+      diagnostics: {
+        selector: '.title',
+        originalTagName: 'h2',
+        matchedTagName: 'h2',
+        matchedText: 'Q2 Launch Plan',
+        matchedHtmlSnippet: '<h2>Q2 Launch Plan</h2>',
+        originalTop: 50,
+        currentTop: 50,
+        originalLeft: 10,
+        currentLeft: 10,
+        originalPageTop: 50,
+        currentPageTop: 50,
+        originalPageLeft: 10,
+        currentPageLeft: 10,
+        matchMethod: 'confirmed_selector',
+        matchConfidence: 0.82,
+      },
+    }]);
+
+    const items = synthesizeDiffReviewItems(project, diffResult);
+    expect(items[0]?.afterPreviewStatus).toBe('pending');
+    expect(items[0]?.captureTarget?.matchedSelector).toBe('[data-testid="task-title"]');
+    expect(items[0]?.captureTarget?.expectedCurrentValue).toBe('Q2 Launch Plan');
+    expect(items[0]?.after?.screenshotDataUrl).toBeNull();
+    expect(items[0]?.after?.croppedScreenshotDataUrl).toBeNull();
   });
 });
 
@@ -586,15 +812,104 @@ describe('buildDiffReviewSummary', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Caption preservation: accepted step must keep the action caption, not changeSummary
+// Accepted captions
 // ---------------------------------------------------------------------------
 
-describe('caption preservation on accept', () => {
-  it('text_changed step keeps action caption after accept (NOT changeSummary)', () => {
+describe('buildCaptionFromDiff', () => {
+  it('formats explicit diff captions', () => {
+    expect(
+      buildCaptionFromDiff({
+        type: 'status_changed',
+        oldValue: 'In Progress',
+        newValue: 'To Do',
+      }),
+    ).toBe("Changed status from 'In Progress' to 'To Do'");
+
+    expect(
+      buildCaptionFromDiff({
+        type: 'title_changed',
+        oldValue: 'Publish Q2 release notes',
+        newValue: 'Publish Q2 release notes new',
+      }),
+    ).toBe("Renamed from 'Publish Q2 release notes' to 'Publish Q2 release notes new'");
+
+    expect(
+      buildCaptionFromDiff({
+        type: 'assignee_changed',
+        oldValue: 'Sam Rivera',
+        newValue: 'Jordan Lee',
+      }),
+    ).toBe("Changed assignee from 'Sam Rivera' to 'Jordan Lee'");
+
+    expect(
+      buildCaptionFromDiff({
+        type: 'assignee_removed',
+        oldValue: 'SR Sam Rivera',
+      }),
+    ).toBe("Removed assignee 'SR Sam Rivera'");
+
+    expect(
+      buildCaptionFromDiff({
+        type: 'field_changed',
+        fieldName: 'Priority',
+        oldValue: 'P2',
+        newValue: 'P1',
+      }),
+    ).toBe("Changed Priority from 'P2' to 'P1'");
+
+    expect(
+      buildCaptionFromDiff({
+        type: 'field_removed',
+        fieldName: 'Priority',
+      }),
+    ).toBe('Removed Priority');
+
+    expect(
+      buildCaptionFromDiff({
+        type: 'field_added',
+        fieldName: 'Priority',
+        newValue: 'P1',
+      }),
+    ).toBe("Set Priority to 'P1'");
+
+    expect(
+      buildCaptionFromDiff({
+        type: 'item_deleted',
+        label: 'Design review',
+      }),
+    ).toBe("Deleted 'Design review'");
+
+    expect(
+      buildCaptionFromDiff({
+        type: 'item_created',
+        label: 'Design review',
+      }),
+    ).toBe("Created 'Design review'");
+  });
+
+  it('falls back to description and then original caption', () => {
+    expect(
+      buildCaptionFromDiff({
+        type: 'button_changed',
+        description: 'Button label updated',
+        originalCaption: 'click Save',
+      }),
+    ).toBe('Button label updated');
+
+    expect(
+      buildCaptionFromDiff({
+        type: 'title_changed',
+        originalCaption: 'click Publish Q2 release notes',
+      }),
+    ).toBe('click Publish Q2 release notes');
+  });
+});
+
+describe('accepted caption rewrite', () => {
+  it('single-step accept rewrites the accepted caption from the diff outcome', () => {
     const step = makeStep({
       id: 'step-cap-1',
-      caption: "Click 'Publish Q2 release notes'",
-      userEditedCaption: null,
+      caption: 'click Publish Q2 release notes',
       elementMetadata: {
         tagName: 'button',
         id: null,
@@ -612,14 +927,17 @@ describe('caption preservation on accept', () => {
     const diffResult = makeDiffResult([{
       stepId: 'step-cap-1',
       status: 'changed',
+      primary: 'title_changed',
+      beforeValue: 'Publish Q2 release notes',
+      afterValue: 'Publish Q2 release notes new',
       changeTypes: ['text_changed'],
-      changeDetails: [{ type: 'text_changed', oldText: 'Publish Q2 release notes', newText: 'Publish Q2 release notes (updated)' }],
-      changeSummary: "The button text changed from 'Publish Q2 release notes' to 'Publish Q2 release notes (updated)'",
+      changeDetails: [{ type: 'text_changed', oldText: 'Publish Q2 release notes', newText: 'Publish Q2 release notes new' }],
+      changeSummary: "Title changed from 'Publish Q2 release notes' to 'Publish Q2 release notes new'",
       diagnostics: {
         selector: '.btn',
         originalTagName: 'button',
         matchedTagName: 'button',
-        matchedText: 'Publish Q2 release notes (updated)',
+        matchedText: 'Publish Q2 release notes new',
         matchedHtmlSnippet: null,
         originalTop: 100,
         currentTop: 100,
@@ -629,141 +947,274 @@ describe('caption preservation on accept', () => {
         currentPageTop: 100,
         originalPageLeft: 200,
         currentPageLeft: 200,
-        matchMethod: 'scored',
-        matchConfidence: 0.82,
+        matchMethod: 'confirmed_selector',
+        matchConfidence: 0.95,
       },
+      semanticTargetType: 'title',
     }]);
 
-    const items = synthesizeDiffReviewItems(project, diffResult);
-    const item = items[0];
+    const item = synthesizeDiffReviewItems(project, diffResult)[0];
+    const accepted = applyReviewDecision(item, 'accepted');
 
-    // The changeSummary on DiffReviewItem should describe the change
-    expect(item.changeSummary).toContain('release notes');
-
-    // The after step caption must NOT be the change description
-    const afterCaption = item.after?.caption ?? '';
-    expect(afterCaption).not.toMatch(/button text changed from/i);
-    expect(afterCaption).not.toMatch(/surrounding structure/i);
-
-    // The after step's innerText should be updated
-    expect(item.after?.elementMetadata.innerText).toBe('Publish Q2 release notes (updated)');
+    expect(accepted.after?.caption).toBe("Renamed from 'Publish Q2 release notes' to 'Publish Q2 release notes new'");
+    expect(accepted.after?.userEditedCaption).toBeNull();
+    expect(accepted.captionDiff.some((part) => part.type !== 'equal')).toBe(true);
   });
 
-  it('move-only step preserves original userEditedCaption after accept', () => {
-    const step = makeStep({
-      id: 'step-cap-2',
-      caption: 'Click the task card',
-      userEditedCaption: 'Click the Design review task',
+  it('accept all rewrites every accepted changed item caption', () => {
+    const titleStep = makeStep({
+      id: 'step-title',
+      caption: 'click Publish Q2 release notes',
       elementMetadata: {
-        tagName: 'div',
+        tagName: 'button',
         id: null,
-        classList: ['card'],
+        classList: [],
         ariaLabel: null,
-        innerText: 'Design review',
+        innerText: 'Publish Q2 release notes',
         placeholder: null,
         dataTestId: null,
-        boundingRect: { top: 200, left: 50, width: 240, height: 80, right: 290, bottom: 280, pageTop: 200, pageLeft: 50 },
+        boundingRect: { top: 100, left: 200, width: 120, height: 40, right: 320, bottom: 140, pageTop: 100, pageLeft: 200 },
         parentContext: null,
       },
     });
-
-    const project = makeProject([step]);
-    const diffResult = makeDiffResult([{
-      stepId: 'step-cap-2',
-      status: 'changed',
-      changeTypes: ['moved'],
-      changeDetails: [{ type: 'moved', oldPageTop: 200, oldPageLeft: 50, newPageTop: 600, newPageLeft: 50 }],
-      changeSummary: "'Design review' moved from 'In Progress' to 'Done'",
-      diagnostics: {
-        selector: '.card',
-        originalTagName: 'div',
-        matchedTagName: 'div',
-        matchedText: 'Design review',
-        matchedHtmlSnippet: null,
-        originalTop: 200,
-        currentTop: 600,
-        originalLeft: 50,
-        currentLeft: 50,
-        originalPageTop: 200,
-        currentPageTop: 600,
-        originalPageLeft: 50,
-        currentPageLeft: 50,
-        matchMethod: 'scored',
-        matchConfidence: 0.90,
-      },
-    }]);
-
-    const items = synthesizeDiffReviewItems(project, diffResult);
-    const item = items[0];
-
-    // changeSummary on DiffReviewItem describes the move
-    expect(item.changeSummary).toMatch(/moved|In Progress|Done/i);
-
-    // After step must NOT have changeSummary as its caption
-    expect(item.after?.caption).not.toMatch(/moved from/i);
-    expect(item.after?.caption).not.toMatch(/surrounding/i);
-
-    // userEditedCaption must be preserved for move-only changes
-    expect(item.after?.userEditedCaption).toBe('Click the Design review task');
-  });
-
-  it('changeSummary stays on DiffReviewItem and never leaks into step caption', () => {
-    const changeDescription = "'My card content' is now in a different section of the page";
-
-    const step = makeStep({
-      id: 'step-cap-3',
-      caption: 'Click the card',
+    const statusStep = makeStep({
+      id: 'step-status',
+      caption: 'click In Progress',
       elementMetadata: {
-        tagName: 'div',
+        tagName: 'button',
         id: null,
-        classList: ['card'],
-        ariaLabel: null,
-        innerText: 'My card content',
+        classList: [],
+        ariaLabel: 'Status',
+        innerText: 'In Progress',
         placeholder: null,
         dataTestId: null,
-        boundingRect: { top: 300, left: 50, width: 200, height: 80, right: 250, bottom: 380, pageTop: 300, pageLeft: 50 },
+        boundingRect: { top: 150, left: 200, width: 120, height: 40, right: 320, bottom: 190, pageTop: 150, pageLeft: 200 },
         parentContext: null,
+        semanticRole: 'status-control',
+      },
+    });
+    const assigneeStep = makeStep({
+      id: 'step-assignee',
+      caption: 'click SR Sam Rivera',
+      elementMetadata: {
+        tagName: 'button',
+        id: null,
+        classList: [],
+        ariaLabel: 'Assignee',
+        innerText: 'SR Sam Rivera',
+        placeholder: null,
+        dataTestId: null,
+        boundingRect: { top: 200, left: 200, width: 120, height: 40, right: 320, bottom: 240, pageTop: 200, pageLeft: 200 },
+        parentContext: null,
+        semanticRole: 'assignee-slot',
       },
     });
 
-    const project = makeProject([step]);
-    const diffResult = makeDiffResult([{
-      stepId: 'step-cap-3',
-      status: 'changed',
-      changeTypes: ['context_changed'],
-      changeDetails: [{ type: 'context_changed', oldParentLabel: 'To Do', newParentLabel: 'Done' }],
-      changeSummary: changeDescription,
-      diagnostics: {
-        selector: '.card',
-        originalTagName: 'div',
-        matchedTagName: 'div',
-        matchedText: 'My card content',
-        matchedHtmlSnippet: null,
-        originalTop: 300,
-        currentTop: 700,
-        originalLeft: 50,
-        currentLeft: 50,
-        originalPageTop: 300,
-        currentPageTop: 700,
-        originalPageLeft: 50,
-        currentPageLeft: 50,
-        matchMethod: 'scored',
-        matchConfidence: 0.85,
+    const project = makeProject([titleStep, statusStep, assigneeStep]);
+    const diffResult = makeDiffResult([
+      {
+        stepId: 'step-title',
+        status: 'changed',
+        primary: 'title_changed',
+        beforeValue: 'Publish Q2 release notes',
+        afterValue: 'Publish Q2 release notes new',
+        changeTypes: ['text_changed'],
+        changeDetails: [],
+        changeSummary: "Title changed from 'Publish Q2 release notes' to 'Publish Q2 release notes new'",
+        diagnostics: {
+          selector: '.title',
+          originalTagName: 'button',
+          matchedTagName: 'button',
+          matchedText: 'Publish Q2 release notes new',
+          matchedHtmlSnippet: null,
+          originalTop: 100,
+          currentTop: 100,
+          originalLeft: 200,
+          currentLeft: 200,
+          originalPageTop: 100,
+          currentPageTop: 100,
+          originalPageLeft: 200,
+          currentPageLeft: 200,
+          matchMethod: 'confirmed_selector',
+          matchConfidence: 0.95,
+        },
+        semanticTargetType: 'title',
       },
-    }]);
+      {
+        stepId: 'step-status',
+        status: 'changed',
+        primary: 'status_changed',
+        beforeValue: 'In Progress',
+        afterValue: 'To Do',
+        changeTypes: ['text_changed'],
+        changeDetails: [],
+        changeSummary: "Status changed from 'In Progress' to 'To Do'",
+        diagnostics: {
+          selector: '.status',
+          originalTagName: 'button',
+          matchedTagName: 'button',
+          matchedText: 'To Do',
+          matchedHtmlSnippet: null,
+          originalTop: 150,
+          currentTop: 150,
+          originalLeft: 200,
+          currentLeft: 200,
+          originalPageTop: 150,
+          currentPageTop: 150,
+          originalPageLeft: 200,
+          currentPageLeft: 200,
+          matchMethod: 'confirmed_selector',
+          matchConfidence: 0.95,
+        },
+        semanticTargetType: 'status',
+      },
+      {
+        stepId: 'step-assignee',
+        status: 'changed',
+        primary: 'assignee_removed',
+        beforeValue: 'SR Sam Rivera',
+        afterValue: 'Unassigned',
+        changeTypes: ['text_changed'],
+        changeDetails: [],
+        changeSummary: "Assignee 'SR Sam Rivera' was removed",
+        diagnostics: {
+          selector: '.assignee',
+          originalTagName: 'button',
+          matchedTagName: 'button',
+          matchedText: 'Unassigned',
+          matchedHtmlSnippet: null,
+          originalTop: 200,
+          currentTop: 200,
+          originalLeft: 200,
+          currentLeft: 200,
+          originalPageTop: 200,
+          currentPageTop: 200,
+          originalPageLeft: 200,
+          currentPageLeft: 200,
+          matchMethod: 'confirmed_selector',
+          matchConfidence: 0.95,
+        },
+        semanticTargetType: 'assignee',
+      },
+    ]);
 
-    const items = synthesizeDiffReviewItems(project, diffResult);
-    const item = items[0];
+    const items = applyBulkDecision(synthesizeDiffReviewItems(project, diffResult), 'accept');
+    expect(items.map((item) => item.after?.caption)).toEqual([
+      "Renamed from 'Publish Q2 release notes' to 'Publish Q2 release notes new'",
+      "Changed status from 'In Progress' to 'To Do'",
+      "Removed assignee 'SR Sam Rivera'",
+    ]);
+  });
 
-    expect(item.changeSummary).toBe(changeDescription);
+  it('persists rewritten accepted captions into the final steps', () => {
+    const step = makeStep({
+      id: 'step-apply',
+      caption: 'click In Progress',
+      elementMetadata: {
+        tagName: 'button',
+        id: null,
+        classList: [],
+        ariaLabel: 'Status',
+        innerText: 'In Progress',
+        placeholder: null,
+        dataTestId: null,
+        boundingRect: { top: 100, left: 200, width: 120, height: 40, right: 320, bottom: 140, pageTop: 100, pageLeft: 200 },
+        parentContext: null,
+        semanticRole: 'status-control',
+      },
+    });
 
-    // The after step's caption must NOT be the changeSummary
-    const afterCaption = item.after?.caption ?? '';
-    expect(afterCaption).not.toBe(changeDescription);
-    expect(afterCaption).not.toMatch(/surrounding context/i);
+    const items = applyBulkDecision(
+      synthesizeDiffReviewItems(
+        makeProject([step]),
+        makeDiffResult([{
+          stepId: 'step-apply',
+          status: 'changed',
+          primary: 'status_changed',
+          beforeValue: 'In Progress',
+          afterValue: 'To Do',
+          changeTypes: ['text_changed'],
+          changeDetails: [],
+          changeSummary: "Status changed from 'In Progress' to 'To Do'",
+          diagnostics: {
+            selector: '.status',
+            originalTagName: 'button',
+            matchedTagName: 'button',
+            matchedText: 'To Do',
+            matchedHtmlSnippet: null,
+            originalTop: 100,
+            currentTop: 100,
+            originalLeft: 200,
+            currentLeft: 200,
+            originalPageTop: 100,
+            currentPageTop: 100,
+            originalPageLeft: 200,
+            currentPageLeft: 200,
+            matchMethod: 'confirmed_selector',
+            matchConfidence: 0.95,
+          },
+          semanticTargetType: 'status',
+        }]),
+      ),
+      'accept',
+    );
 
-    // Original caption preserved for context-changed
-    expect(afterCaption).toBe('Click the card');
+    const [appliedStep] = applyReviewedDiffItems([step], items);
+    expect(appliedStep.caption).toBe("Changed status from 'In Progress' to 'To Do'");
+  });
+
+  it('reject leaves the original click caption unchanged', () => {
+    const step = makeStep({
+      id: 'step-reject',
+      caption: 'click SR Sam Rivera',
+      elementMetadata: {
+        tagName: 'button',
+        id: null,
+        classList: [],
+        ariaLabel: 'Assignee',
+        innerText: 'SR Sam Rivera',
+        placeholder: null,
+        dataTestId: null,
+        boundingRect: { top: 100, left: 200, width: 120, height: 40, right: 320, bottom: 140, pageTop: 100, pageLeft: 200 },
+        parentContext: null,
+        semanticRole: 'assignee-slot',
+      },
+    });
+
+    const item = synthesizeDiffReviewItems(
+      makeProject([step]),
+      makeDiffResult([{
+        stepId: 'step-reject',
+        status: 'changed',
+        primary: 'assignee_removed',
+        beforeValue: 'SR Sam Rivera',
+        afterValue: 'Unassigned',
+        changeTypes: ['text_changed'],
+        changeDetails: [],
+        changeSummary: "Assignee 'SR Sam Rivera' was removed",
+        diagnostics: {
+          selector: '.assignee',
+          originalTagName: 'button',
+          matchedTagName: 'button',
+          matchedText: 'Unassigned',
+          matchedHtmlSnippet: null,
+          originalTop: 100,
+          currentTop: 100,
+          originalLeft: 200,
+          currentLeft: 200,
+          originalPageTop: 100,
+          currentPageTop: 100,
+          originalPageLeft: 200,
+          currentPageLeft: 200,
+          matchMethod: 'confirmed_selector',
+          matchConfidence: 0.95,
+        },
+        semanticTargetType: 'assignee',
+      }]),
+    )[0];
+
+    const rejected = applyReviewDecision(item, 'rejected');
+    expect(rejected.after?.caption).toBe(item.after?.caption);
   });
 });
 

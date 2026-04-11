@@ -1,3 +1,12 @@
+import type {
+  BoundingRect,
+  CaptureViewport,
+  FieldState,
+  SemanticContainerIdentity,
+  SemanticTargetType,
+  StructuralFingerprint,
+} from './step';
+
 /**
  * Structured change type for a diff result.
  * Multiple types can coexist on a single result (e.g. text_changed + moved).
@@ -64,6 +73,155 @@ export type ChangeDetail =
   | ContextChangeDetail
   | LowConfidenceDetail;
 
+export type DiffPrimaryType =
+  | 'unchanged'
+  | 'title_changed'
+  | 'status_changed'
+  | 'assignee_removed'
+  | 'assignee_changed'
+  | 'button_changed'
+  | 'field_changed'
+  | 'removed'
+  | 'replaced'
+  | 'context_changed'
+  | 'text_changed'
+  | 'invalid';
+
+export type DetectedChangeType =
+  | 'status_changed'
+  | 'title_changed'
+  | 'assignee_changed'
+  | 'assignee_removed'
+  | 'field_changed'
+  | 'field_removed'
+  | 'field_added'
+  | 'item_deleted'
+  | 'item_created'
+  | 'button_changed'
+  | 'replaced'
+  | 'removed'
+  | 'context_changed'
+  | 'text_changed'
+  | 'invalid';
+
+export interface DetectedChange {
+  type: DetectedChangeType;
+  oldValue?: string | null;
+  newValue?: string | null;
+  fieldName?: string | null;
+  label?: string | null;
+  description?: string | null;
+  originalCaption?: string | null;
+}
+
+export type DiffMatchMethod =
+  | 'confirmed_selector'
+  | 'selector_drift'
+  | 'scoped_attribute'
+  | 'scoped_fingerprint'
+  | 'scoped_semantic'
+  | 'global_fallback'
+  | 'legacy_fallback'
+  | 'missing'
+  | null;
+
+export type AfterPreviewStatus = 'pending' | 'available' | 'unavailable' | 'not-needed';
+
+export type DiffCaptureProgressPhase = 'comparing' | 'capturing' | 'restoring';
+
+export type DiffCaptureStrategy =
+  | 'exact-element'
+  | 'semantic-slot'
+  | 'container-fallback';
+
+export type DiffAfterPreviewFailureReason =
+  | 'container_not_found'
+  | 'slot_not_found'
+  | 'selector_miss'
+  | 'capture_failed'
+  | 'navigation_failed';
+
+export interface DiffCaptureTarget {
+  url: string;
+  primary: DiffPrimaryType | null;
+  captureStrategy: DiffCaptureStrategy;
+  matchedSelector: string | null;
+  containerSelector: string | null;
+  slotSelector: string | null;
+  semanticTargetType: SemanticTargetType | null;
+  semanticRole: string | null;
+  expectedCurrentValue: string | null;
+  expectedValues: string[];
+  nullSentinels: string[];
+  allowContainerFallback: boolean;
+  expectedTagName: string | null;
+  matchedBoundingRect: BoundingRect | null;
+}
+
+export interface DiffResolvedCapture {
+  strategy: DiffCaptureStrategy | null;
+  selector: string | null;
+  targetRect: BoundingRect | null;
+  cropRect: BoundingRect | null;
+  text: string | null;
+  value: string | null;
+  viewport: CaptureViewport | null;
+}
+
+export interface DiffCapturePreview {
+  stepId: string;
+  status: 'available' | 'unavailable';
+  screenshotDataUrl: string | null;
+  croppedScreenshotDataUrl: string | null;
+  afterPreviewFailureReason: DiffAfterPreviewFailureReason | null;
+  resolvedCapture: DiffResolvedCapture | null;
+}
+
+export interface DiffCaptureRequestStep {
+  stepId: string;
+  url: string;
+  selector: string;
+  originalTagName: string | null;
+  originalText: string | null;
+  originalAriaLabel: string | null;
+  originalDataTestId: string | null;
+  originalId: string | null;
+  primary: DiffPrimaryType | null;
+  captureStrategy: DiffCaptureStrategy | null;
+  slotSelector: string | null;
+  expectedValues: string[];
+  nullSentinels: string[];
+  allowContainerFallback: boolean;
+  semanticTargetType: SemanticTargetType | null;
+  semanticRole: string | null;
+  containerIdentity?: SemanticContainerIdentity | null;
+  groupContext?: SemanticContainerIdentity | null;
+  knownValues?: string[];
+  captureTarget: DiffCaptureTarget | null;
+}
+
+export interface DiffContainerContext {
+  containerMoved: boolean;
+  movedFrom: string | null;
+  movedTo: string | null;
+  confidence: number;
+}
+
+export interface DiffEvidence {
+  selectorResolved: boolean;
+  selectorDrifted: boolean;
+  stableAttributeMatched: boolean;
+  fingerprintMatched: boolean;
+  semanticValueMatched: boolean;
+  tagChanged: boolean;
+  ariaLabelChanged: boolean;
+  classChanges: string[];
+  positionDeltaPx: {
+    x: number;
+    y: number;
+  } | null;
+}
+
 export interface DiffDiagnostics {
   selector: string;
   originalTagName: string | null;
@@ -78,7 +236,7 @@ export interface DiffDiagnostics {
   currentPageTop: number | null;
   originalPageLeft: number | null;
   currentPageLeft: number | null;
-  matchMethod: 'selector' | 'testid' | 'aria' | 'text' | 'id' | 'scored' | null;
+  matchMethod: DiffMatchMethod;
   /** Confidence score 0–1; null when element was not found at all */
   matchConfidence: number | null;
 }
@@ -113,6 +271,16 @@ export interface DiffCheckInput {
     pageTop?: number;
     pageLeft?: number;
   };
+  metadataVersion?: number;
+  semanticTargetType?: SemanticTargetType | null;
+  semanticRole?: string | null;
+  containerIdentity?: SemanticContainerIdentity | null;
+  groupContext?: SemanticContainerIdentity | null;
+  structuralFingerprint?: StructuralFingerprint | null;
+  fieldState?: FieldState | null;
+  knownValues?: string[];
+  nullSentinels?: string[];
+  isUserIdentity?: boolean;
 }
 
 export interface DiffCheckOutput {
@@ -124,6 +292,18 @@ export interface DiffCheckOutput {
   changeDetails: ChangeDetail[];
   /** Human-readable summary of what changed, generated at classification time */
   changeSummary: string | null;
+  primary?: DiffPrimaryType;
+  beforeValue?: string | null;
+  afterValue?: string | null;
+  matchMethod?: DiffMatchMethod;
+  semanticTargetType?: SemanticTargetType | null;
+  requiresManualReview?: boolean;
+  reviewHints?: string[];
+  containerContext?: DiffContainerContext | null;
+  evidence?: DiffEvidence | null;
+  afterPreviewStatus?: AfterPreviewStatus;
+  afterPreviewFailureReason?: DiffAfterPreviewFailureReason | null;
+  captureTarget?: DiffCaptureTarget | null;
   diagnostics?: DiffDiagnostics;
 }
 
@@ -134,6 +314,18 @@ export interface DiffStepResult {
   changeTypes?: ChangeType[];
   changeDetails?: ChangeDetail[];
   changeSummary?: string | null;
+  primary?: DiffPrimaryType;
+  beforeValue?: string | null;
+  afterValue?: string | null;
+  matchMethod?: DiffMatchMethod;
+  semanticTargetType?: SemanticTargetType | null;
+  requiresManualReview?: boolean;
+  reviewHints?: string[];
+  containerContext?: DiffContainerContext | null;
+  evidence?: DiffEvidence | null;
+  afterPreviewStatus?: AfterPreviewStatus;
+  afterPreviewFailureReason?: DiffAfterPreviewFailureReason | null;
+  captureTarget?: DiffCaptureTarget | null;
   diagnostics?: DiffDiagnostics;
 }
 
@@ -175,6 +367,20 @@ export interface DiffReviewItem {
   changeSummary?: string | null;
   /** Match confidence (0–1); below 0.4 means low-confidence match */
   matchConfidence?: number | null;
+  primary?: DiffPrimaryType;
+  beforeValue?: string | null;
+  afterValue?: string | null;
+  matchMethod?: DiffMatchMethod;
+  semanticTargetType?: SemanticTargetType | null;
+  requiresManualReview?: boolean;
+  reviewHints?: string[];
+  containerContext?: DiffContainerContext | null;
+  evidence?: DiffEvidence | null;
+  afterPreviewStatus?: AfterPreviewStatus;
+  afterPreviewFailureReason?: DiffAfterPreviewFailureReason | null;
+  captureTarget?: DiffCaptureTarget | null;
+  resolvedCapture?: DiffResolvedCapture | null;
+  diagnostics?: DiffDiagnostics;
 }
 
 export interface DiffReviewSummary {
