@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { deriveCapturePageState, type RetainedCaptureSnapshot } from '../../../lib/capture-page-state';
 import {
   captureSessionItem,
   DEFAULT_CAPTURE_SESSION,
@@ -25,6 +26,8 @@ export function useCaptureState() {
   const [lastProjectId, setLastProjectId] = useState<string | null>(null);
   const [isFinalizingCapture, setIsFinalizingCapture] = useState(false);
   const [finalizedStepCount, setFinalizedStepCount] = useState(0);
+  const [retainedSnapshot, setRetainedSnapshot] = useState<RetainedCaptureSnapshot | null>(null);
+  const [liveDurationSeconds, setLiveDurationSeconds] = useState(0);
   const [captionStatus, setCaptionStatus] = useState<
     'idle' | 'generating' | 'complete' | 'error'
   >('idle');
@@ -55,6 +58,7 @@ export function useCaptureState() {
         if (message.payload.status === 'idle' && !message.payload.projectId) {
           setIsFinalizingCapture(false);
           setFinalizedStepCount(0);
+          setRetainedSnapshot(null);
         }
       }
 
@@ -71,6 +75,10 @@ export function useCaptureState() {
           setIsFinalizingCapture(false);
           setFinalizedStepCount(0);
         }
+
+        if (message.payload.status === 'complete') {
+          setRetainedSnapshot(null);
+        }
       }
     };
 
@@ -81,13 +89,46 @@ export function useCaptureState() {
     };
   }, []);
 
+  useEffect(() => {
+    if (session.status !== 'capturing') {
+      return;
+    }
+
+    setRetainedSnapshot({
+      steps: session.steps,
+      startedAt: session.startedAt,
+    });
+  }, [session.startedAt, session.status, session.steps]);
+
+  useEffect(() => {
+    if (session.status !== 'capturing' || session.startedAt === null) {
+      setLiveDurationSeconds(0);
+      return;
+    }
+
+    const updateDuration = () => {
+      setLiveDurationSeconds(
+        Math.max(0, Math.floor((Date.now() - session.startedAt!) / 1000)),
+      );
+    };
+
+    updateDuration();
+    const intervalId = window.setInterval(updateDuration, 1000);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [session.startedAt, session.status]);
+
   const startCapture = useCallback(async () => {
     setIsFinalizingCapture(false);
+    setRetainedSnapshot(null);
     setCaptionStatus('idle');
     setCaptionSource(null);
     setCaptionError(null);
     setCaptureError(null);
     setFinalizedStepCount(0);
+    setLiveDurationSeconds(0);
     setLastProjectId(null);
 
     const [activeTab] = await chrome.tabs.query({
@@ -112,10 +153,38 @@ export function useCaptureState() {
 
   const stopCapture = useCallback(async () => {
     const stepCount = session.steps.length;
+    setRetainedSnapshot(
+      stepCount > 0
+        ? {
+            steps: session.steps,
+            startedAt: session.startedAt,
+          }
+        : null,
+    );
     setFinalizedStepCount(stepCount);
     setIsFinalizingCapture(stepCount > 0);
     await browser.runtime.sendMessage({ type: 'STOP_CAPTURE' });
-  }, [session.steps.length]);
+  }, [session.startedAt, session.steps]);
+
+  const capturePageState = useMemo(
+    () =>
+      deriveCapturePageState({
+        session,
+        retainedSnapshot,
+        isFinalizingCapture,
+        captureError,
+        captionStatus,
+        captionError,
+      }),
+    [
+      captionError,
+      captionStatus,
+      captureError,
+      isFinalizingCapture,
+      retainedSnapshot,
+      session,
+    ],
+  );
 
   return {
     session,
@@ -126,6 +195,13 @@ export function useCaptureState() {
     captionSource,
     captionError,
     captureError,
+    retainedSnapshot,
+    liveDurationSeconds,
+    displayMode: capturePageState.mode,
+    displaySteps: capturePageState.steps,
+    displayStepCount: capturePageState.stepCount,
+    sessionLogStatusLabel: capturePageState.sessionLogStatusLabel,
+    displayErrorMessage: capturePageState.errorMessage,
     startCapture,
     stopCapture,
   };
